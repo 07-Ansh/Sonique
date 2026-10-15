@@ -408,9 +408,9 @@ internal class CrossfadeExoPlayerAdapter(
                 InternalState.READY, InternalState.ENDED, InternalState.PAUSED -> {
                     currentPlayer?.let { player ->
                         requestAudioFocusInternal()
-                        player.play()
-                        transitionToState(InternalState.PLAYING)
                         internalPlayWhenReady = true
+                        player.play()
+                        transitionToState(if (player.isPlaying) InternalState.PLAYING else InternalState.PREPARING)
                     } ?: Logger.w(TAG, "Play called but currentPlayer is null")
                 }
 
@@ -451,6 +451,7 @@ internal class CrossfadeExoPlayerAdapter(
 
                 InternalState.PREPARING -> {
                     internalPlayWhenReady = false
+                    currentPlayer?.pause()
                 }
 
                 else -> {
@@ -936,6 +937,7 @@ internal class CrossfadeExoPlayerAdapter(
 
             InternalState.PREPARING -> {
                 listeners.forEach { it.onPlaybackStateChanged(PlayerConstants.STATE_BUFFERING) }
+                listeners.forEach { it.onIsPlayingChanged(false) }
             }
 
             InternalState.READY -> {
@@ -1078,10 +1080,10 @@ internal class CrossfadeExoPlayerAdapter(
                     if (internalPlayWhenReady) {
                         requestAudioFocusInternal()
                         player.play()
-                        transitionToState(InternalState.PLAYING)
+                        transitionToState(if (player.isPlaying) InternalState.PLAYING else InternalState.PREPARING)
                     } else {
                         player.pause()
-                        transitionToState(InternalState.READY)
+                        transitionToState(if (player.playbackState == Player.STATE_READY) InternalState.READY else InternalState.PREPARING)
                     }
 
                     forwardingPlayer.suppressPlaybackEnded = false
@@ -1114,8 +1116,12 @@ internal class CrossfadeExoPlayerAdapter(
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (player !== currentPlayer) return
                     when (playbackState) {
                         Player.STATE_ENDED -> {
+                            // The incoming track already owns the queue index during a fade.
+                            // An outgoing EOF must not advance that queue a second time.
+                            if (isCrossfading && secondaryPlayer != null) return
                             Logger.d(TAG, "End of stream reached")
                             if (hasNextMediaItem()) {
                                 forwardingPlayer.suppressPlaybackEnded = true
@@ -1135,9 +1141,13 @@ internal class CrossfadeExoPlayerAdapter(
                             if (dur > 0) cachedDuration = dur
                             retryCount = 0
                             retryVideoId = null
+                            if (internalState == InternalState.PREPARING) {
+                                if (internalPlayWhenReady) player.play() else transitionToState(InternalState.READY)
+                            }
                         }
 
                         Player.STATE_BUFFERING -> {
+                            transitionToState(InternalState.PREPARING)
                         }
                     }
                 }
@@ -1289,16 +1299,19 @@ internal class CrossfadeExoPlayerAdapter(
     }
 
     private fun commitIncomingAsCurrentInternal() {
+        val incoming = secondaryPlayer ?: return
+        val outgoing = currentPlayer
         crossfadeJob?.cancel()
         crossfadeJob = null
         stopPositionUpdates()
-
-        currentPlayer?.let { cleanupPlayerInternal(it) }
-
-        currentPlayer = secondaryPlayer
+        // Transfer ownership before stopping the outgoing player. Its callbacks must not
+        // overwrite the incoming player's intent, and fade cancellation must not release it.
+        currentPlayer = incoming
         currentPlayerFilter = secondaryPlayerFilter
         secondaryPlayer = null
         secondaryPlayerFilter = null
+        internalPlayWhenReady = incoming.playWhenReady
+        outgoing?.let { cleanupPlayerInternal(it) }
 
         currentPlayerFilter?.enabled = false
         currentPlayer?.volume = internalVolume
@@ -1307,6 +1320,9 @@ internal class CrossfadeExoPlayerAdapter(
 
         setCrossfading(false)
         crossfadeFromIndex = -1
+        transitionToState(if (incoming.isPlaying) InternalState.PLAYING else
+            if (incoming.playbackState == Player.STATE_READY) InternalState.PAUSED else InternalState.PREPARING)
+        startPositionUpdates()
     }
 
 
@@ -1578,7 +1594,8 @@ internal class CrossfadeExoPlayerAdapter(
                     secondaryPlayerFilter?.enabled = false
                     currentPlayer?.playbackParameters =
                         PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
-                    nextPlayer.release()
+                    // A pause/seek may have committed this player while cancelling the fade.
+                    if (nextPlayer !== currentPlayer) nextPlayer.release()
                     secondaryPlayer = null
                     secondaryPlayerFilter = null
                     setCrossfading(false)
@@ -1891,8 +1908,10 @@ internal class CrossfadeExoPlayerAdapter(
         Logger.d(TAG, "Crossfade complete, swapping players")
 
         stopPositionUpdates()
-
-        currentPlayer?.let { oldPlayer ->
+        val outgoing = currentPlayer
+        currentPlayer = nextPlayer
+        internalPlayWhenReady = nextPlayer.playWhenReady
+        outgoing?.let { oldPlayer ->
             try {
                 oldPlayer.stop()
                 oldPlayer.release()
@@ -1905,7 +1924,6 @@ internal class CrossfadeExoPlayerAdapter(
             filter.enabled = false
         }
 
-        currentPlayer = nextPlayer
         currentPlayerFilter = secondaryPlayerFilter
         secondaryPlayer = null
         secondaryPlayerFilter = null

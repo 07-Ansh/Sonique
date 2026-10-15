@@ -25,6 +25,19 @@ tasks.register<Delete>("Clean") {
 }
 
 subprojects {
+    plugins.withId("org.jetbrains.kotlin.multiplatform") {
+        extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension> {
+            sourceSets.named("commonTest") {
+                dependencies {
+                    implementation(kotlin("test"))
+                    implementation(libs.coroutines.test)
+                }
+            }
+            sourceSets.matching { it.name == "androidHostTest" || it.name == "androidUnitTest" }.configureEach {
+                dependencies { implementation(kotlin("test-junit")) }
+            }
+        }
+    }
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
         compilerOptions {
             freeCompilerArgs.add("-Xskip-metadata-version-check")
@@ -49,5 +62,16 @@ subprojects {
         resolutionStrategy {
             force("com.github.TeamNewPipe:nanojson:c7a6c1c08d16b6d5ecded34758e6415e07be2166")
         }
+    }
+}
+
+tasks.register("verifySonique") {
+    group = "verification"
+    description = "Runs first-party unit tests and assembles the debug app (no live API tests)."
+    dependsOn(":composeApp:testDebugUnitTest", ":composeApp:assembleDebug",
+        ":media3:testDebugUnitTest", ":media3-ui:testDebugUnitTest")
+    listOf("common", "domain", "data", "ktorExt", "kotlinYtmusicScraper",
+        "spotify", "lyricsService", "listenTogether").forEach {
+        dependsOn(":$it:testAndroidHostTest")
     }
 }

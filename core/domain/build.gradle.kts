@@ -15,6 +15,7 @@ kotlin {
         namespace = "com.sonique.domain"
         compileSdk = 36
         minSdk = 26
+        withHostTestBuilder {}.configure {}
     }
 
     sourceSets {

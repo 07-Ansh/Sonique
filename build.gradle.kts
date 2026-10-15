@@ -25,6 +25,12 @@ tasks.register<Delete>("Clean") {
 }
 
 subprojects {
+    tasks.withType<Test>().configureEach {
+        // First-party libraries include Java 21 bytecode; app sources still target Java 17.
+        javaLauncher.set(project.extensions.getByType<org.gradle.jvm.toolchain.JavaToolchainService>().launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(21))
+        })
+    }
     plugins.withId("org.jetbrains.kotlin.multiplatform") {
         extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension> {
             sourceSets.named("commonTest") {

@@ -79,4 +79,13 @@ class PlaybackPersistenceCoordinatorTest {
         assertEquals(listOf("Playback state save failed"), errors)
         assertEquals(listOf(2L), written)
     }
+
+    @Test fun serviceRecreationCanSaveAfterTeardown() = runTest {
+        val written = mutableListOf<Long>()
+        val coordinator = PlaybackPersistenceCoordinator(backgroundScope, backgroundScope, { null }, { written += it.position }, { _, e -> throw e })
+        coordinator.save(snapshot(1)); runCurrent()
+        coordinator.finish()
+        coordinator.save(snapshot(2)); runCurrent()
+        assertEquals(listOf(1L, 2L), written)
+    }
 }

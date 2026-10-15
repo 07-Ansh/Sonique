@@ -125,7 +125,10 @@ private val mediaServiceModule =
                         Proxy(if (it.type == DataStoreManager.ProxyType.PROXY_TYPE_HTTP) Proxy.Type.HTTP else Proxy.Type.SOCKS,
                             java.net.InetSocketAddress(it.host, it.port))
                     }
-                    PlaybackResources(cache, provideMergingMediaSource(context, downloadCache, cache, streams, scope, preferences, proxy), proxy)
+                    val dataSource = provideResolvingDataSourceFactory(
+                        provideCacheDataSource(downloadCache, cache, context, proxy), downloadCache, cache, preferences, streams, scope,
+                    )
+                    PlaybackResources(cache, MergingMediaSourceFactory(DefaultMediaSourceFactory(dataSource, provideExtractorFactory()), preferences), proxy, dataSource)
                 },
             )
         }
@@ -331,7 +334,7 @@ private fun provideResolvingDataSourceFactory(
 }
 
 @UnstableApi
-private fun provideExtractorFactory(): ExtractorsFactory =
+internal fun provideExtractorFactory(): ExtractorsFactory =
     ExtractorsFactory {
         arrayOf(
             FlacExtractor(
@@ -349,56 +352,6 @@ private fun provideExtractorFactory(): ExtractorsFactory =
         )
     }
 
-@UnstableApi
-private fun provideMediaSourceFactory(
-    context: Context,
-    downloadCache: SimpleCache,
-    playerCache: SimpleCache,
-    streamRepository: StreamRepository,
-    dataStoreManager: DataStoreManager,
-    coroutineScope: CoroutineScope,
-    proxy: Proxy?,
-): DefaultMediaSourceFactory =
-    DefaultMediaSourceFactory(
-        provideResolvingDataSourceFactory(
-            provideCacheDataSource(
-                downloadCache,
-                playerCache,
-                context,
-                proxy,
-            ),
-            downloadCache,
-            playerCache,
-            dataStoreManager,
-            streamRepository,
-            coroutineScope,
-        ),
-        provideExtractorFactory(),
-    )
-
-@OptIn(UnstableApi::class)
-private fun provideMergingMediaSource(
-    context: Context,
-    downloadCache: SimpleCache,
-    playerCache: SimpleCache,
-    streamRepository: StreamRepository,
-    coroutineScope: CoroutineScope,
-    dataStoreManager: DataStoreManager,
-    proxy: Proxy?,
-): MergingMediaSourceFactory =
-    MergingMediaSourceFactory(
-        provideMediaSourceFactory(
-            context,
-            downloadCache,
-            playerCache,
-            streamRepository,
-            dataStoreManager,
-            coroutineScope,
-            proxy,
-        ),
-        dataStoreManager,
-    )
-
 @OptIn(UnstableApi::class)
 private fun provideCacheDataSource(
     downloadCache: SimpleCache,
@@ -413,6 +366,18 @@ private fun provideCacheDataSource(
                 OkHttpClient
                     .Builder()
                     .proxy(proxy)
+                    .addInterceptor { chain ->
+                        val request = chain.request()
+                        val started = System.nanoTime()
+                        try {
+                            chain.proceed(request).also { response ->
+                                Logger.d("PlaybackHttp", "${request.method} ${request.url.host} status=${response.code} durationMs=${(System.nanoTime() - started) / 1_000_000}")
+                            }
+                        } catch (e: java.io.IOException) {
+                            Logger.e("PlaybackHttp", "${request.method} ${request.url.host} failed", e)
+                            throw e
+                        }
+                    }
                     .addInterceptor(
                         HttpLoggingInterceptor().apply {
                             level = HttpLoggingInterceptor.Level.NONE

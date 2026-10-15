@@ -149,12 +149,14 @@ internal class MediaServiceHandlerImpl(
         },
     )
 
-    private suspend fun applyInitialSettings() {
-        val snapshot = settings.awaitLoaded()
+    private suspend fun applyInitialSettings() = applyInitialSettings(settings.awaitLoaded())
+
+    private fun applyInitialSettings(snapshot: com.sonique.domain.manager.PlaybackSettings) {
         if (settingsApplied) return
         skipSilent = snapshot.skipSilence
         normalizeVolume = snapshot.normalizeVolume
         player.skipSilenceEnabled = snapshot.skipSilence
+        player.setAudioEffects(snapshot.audioEffects)
         player.playbackParameters = GenericPlaybackParameters(snapshot.speed, 2f.pow(snapshot.pitch / 12f))
         if (snapshot.savePlaybackState) {
             player.shuffleModeEnabled = snapshot.shuffle
@@ -280,7 +282,7 @@ internal class MediaServiceHandlerImpl(
 
      
     init {
-        player.addListener(this)
+        attach()
         progressJob = Job()
         bufferedJob = Job()
         sleepTimerJob = Job()
@@ -362,73 +364,31 @@ internal class MediaServiceHandlerImpl(
                         }
                     }
                 }
-            val playbackSpeedPitchJob =
-                launch {
-                    combine(dataStoreManager.playbackSpeed, dataStoreManager.pitch) { speed, pitch ->
-                        Pair(speed, pitch)
-                    }.collectLatest { pair ->
-                        Logger.w(TAG, "Playback speed: ${pair.first}, Pitch: ${pair.second}")
-                        player.playbackParameters =
-                            GenericPlaybackParameters(
-                                pair.first,
-                                2f.pow(pair.second.toFloat() / 12),
-                            )
-                        Logger.w(TAG, "Playback current speed: ${player.playbackParameters.speed}, Pitch: ${player.playbackParameters.pitch}")
-                    }
-                }
-
             controlStateJob.join()
             skipSegmentsJob.join()
             playbackJob.join()
-            playbackSpeedPitchJob.join()
         }
 
         coroutineScope.launch {
-            launch {
-                dataStoreManager.endlessQueue.collect {
-                    isEndlessQueueEnabled = (it == TRUE)
-                }
-            }
-            launch {
-                dataStoreManager.normalizeVolume.collect {
-                    normalizeVolume = (it == TRUE)
-                }
-            }
-            launch {
-                dataStoreManager.skipSilent.collect {
-                    skipSilent = (it == TRUE)
-                }
-            }
-        }
-
-        coroutineScope.launch {
-            val delayEffects =
-                combine(
-                    dataStoreManager.delayEnabled,
-                    dataStoreManager.delayTimeMs,
-                    dataStoreManager.delayFeedback,
-                    dataStoreManager.delayMix,
-                ) { enabled, timeMs, feedback, mix ->
-                    if (enabled == TRUE) DelayEffect(timeMs = timeMs, feedback = feedback, mix = mix) else null
-                }
-            val reverbEffects =
-                combine(
-                    dataStoreManager.reverbEnabled,
-                    dataStoreManager.reverbPreset,
-                    dataStoreManager.reverbMix,
-                ) { enabled, presetName, mix ->
-                    if (enabled == TRUE) {
-                        ReverbEffect(
-                            preset = runCatching { ReverbPreset.valueOf(presetName) }.getOrDefault(ReverbPreset.HALL),
-                            mix = mix,
-                        )
-                    } else {
-                        null
+            settings.state.collect { state ->
+                when (state) {
+                    is com.sonique.domain.manager.PlaybackSettingsState.Ready -> {
+                        val snapshot = state.settings
+                        applyInitialSettings(snapshot)
+                        isEndlessQueueEnabled = snapshot.endlessQueue
+                        normalizeVolume = snapshot.normalizeVolume
+                        skipSilent = snapshot.skipSilence
+                        player.skipSilenceEnabled = snapshot.skipSilence
+                        player.playbackParameters = GenericPlaybackParameters(snapshot.speed, 2f.pow(snapshot.pitch / 12f))
+                        player.setAudioEffects(snapshot.audioEffects)
                     }
+                    is com.sonique.domain.manager.PlaybackSettingsState.Failed -> {
+                        Logger.e(TAG, "Playback settings unavailable", state.cause)
+                        pushPlayerError(PlayerError(2000, "PLAYBACK_SETTINGS_UNAVAILABLE", "Playback settings unavailable. Please retry."))
+                    }
+                    else -> Unit
                 }
-            combine(delayEffects, reverbEffects) { echo, room -> AudioEffects(delay = echo, reverb = room) }
-                .distinctUntilChanged()
-                .collect { effects -> player.setAudioEffects(effects) }
+            }
         }
     }
 
@@ -547,7 +507,7 @@ internal class MediaServiceHandlerImpl(
                     }
 
                     is Resource.Error -> {
-                        Logger.e(TAG, "getSkipSegments: ${response.message}")
+                        Logger.e(TAG, "getSkipSegments: ${response::class.simpleName}")
                         _skipSegments.value = null
                     }
                 }
@@ -899,7 +859,7 @@ internal class MediaServiceHandlerImpl(
                         }
 
                         else -> {
-                            Logger.e(TAG, "toggleRadio: ${res.message}")
+                            Logger.e(TAG, "toggleRadio: ${res::class.simpleName}")
                         }
                     }
                 }
@@ -1322,7 +1282,6 @@ internal class MediaServiceHandlerImpl(
                         .let { response ->
                             val list = response?.first
                             if (list != null) {
-                                Logger.w(TAG, "Check loadMore response $response")
                                 loadMoreCatalog(list)
                                 _queueData.update {
                                     it.copy(
@@ -1403,7 +1362,7 @@ internal class MediaServiceHandlerImpl(
                     }
 
                     is Resource.Error -> {
-                        Logger.d("Check Related", "getRelated: ${response.message}")
+                        Logger.d("Check Related", "getRelated: ${response::class.simpleName}")
                         _queueData.update {
                             it.copy(
                                 queueState = QueueData.StateSource.STATE_INITIALIZED,
@@ -1750,14 +1709,14 @@ internal class MediaServiceHandlerImpl(
                 Logger.d(TAG, "Inserted song: ${track.title}")
             }
         } catch (e: Exception) {
-            Logger.e(TAG, "Failed to insert song into DB: ${e.message}")
+            Logger.e(TAG, "Failed to insert song into DB: ${e::class.simpleName}")
         }
         clearMediaItems()
         track.durationSeconds?.let {
             try {
                 songRepository.updateDurationSeconds(it, track.videoId)
             } catch (e: Exception) {
-                Logger.e(TAG, "Failed to update duration: ${e.message}")
+                Logger.e(TAG, "Failed to update duration: ${e::class.simpleName}")
             }
         }
         addMediaItem(track.toGenericMediaItem(), playWhenReady = type != RECOVER_TRACK_QUEUE)
@@ -1775,6 +1734,13 @@ internal class MediaServiceHandlerImpl(
     override fun getPlayerDuration(): Long = player.duration
 
     override fun getProgress(): Long = player.currentPosition
+
+    override fun attach() {
+        player.removeListener(this)
+        player.addListener(this)
+    }
+
+    override fun cancelPendingRestoration() = supersedeRestoration()
 
     override fun mayBeSaveRecentSong() {
         // Main.immediate captures values before teardown releases the player. IO only receives immutable data.
@@ -1807,7 +1773,7 @@ internal class MediaServiceHandlerImpl(
             try {
                 loudnessEnhancer = LoudnessEnhancer(player.audioSessionId)
             } catch (e: Exception) {
-                Logger.e(TAG, "mayBeNormalizeVolume: ${e.message}")
+                Logger.e(TAG, "mayBeNormalizeVolume: ${e::class.simpleName}")
             }
         }
 
@@ -1848,7 +1814,7 @@ internal class MediaServiceHandlerImpl(
                                         loudnessEnhancer?.enabled = boostMb > 0
                                         Logger.d(TAG, "Normalized boost: +${boostMb}mB gain")
                                     } catch (e: Exception) {
-                                        Logger.e(TAG, "mayBeNormalizeVolume: ${e.message}")
+                                        Logger.e(TAG, "mayBeNormalizeVolume: ${e::class.simpleName}")
                                     }
                                 }
                             }
@@ -1892,7 +1858,7 @@ internal class MediaServiceHandlerImpl(
                 loudnessEnhancer?.release()
                 loudnessEnhancer = null
             } catch (e: Exception) {
-                Logger.e("ServiceHandler", "Error releasing audio effects ${e.message}")
+                Logger.e("ServiceHandler", "Error releasing audio effects ${e::class.simpleName}")
             }
 
              
@@ -1926,7 +1892,7 @@ internal class MediaServiceHandlerImpl(
 
             Logger.w("ServiceHandler", "Handler released successfully. Scope active: ${coroutineScope.isActive}")
         } catch (e: Exception) {
-            Logger.e("ServiceHandler", "Error during release ${e.message}")
+            Logger.e("ServiceHandler", "Error during release ${e::class.simpleName}")
         }
     }
 
@@ -2042,7 +2008,7 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun onPlayerError(error: PlayerError) {
-        Logger.e("Player Error", "onPlayerError (${error.errorCode}): ${error.message}")
+        Logger.e("Player Error", "onPlayerError (${error.errorCode}): ${error::class.simpleName}")
         val isNetworkError = error.errorCode in setOf(
             PlayerConstants.ERROR_CODE_TIMEOUT,
             PlayerConstants.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,

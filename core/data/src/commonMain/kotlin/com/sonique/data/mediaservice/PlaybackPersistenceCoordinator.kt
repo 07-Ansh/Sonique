@@ -67,9 +67,8 @@ internal class PlaybackPersistenceCoordinator(
         saves.trySend(snapshot.copy(tracks = snapshot.tracks.toList()))
     }
 
-    /** Drain the latest captured save in the independent writer scope, without waiting on teardown. */
+    /** The app-scoped writer survives service teardown and can accept saves after service recreation. */
     fun finish() {
         supersedeRestoration()
-        saves.close()
     }
 }

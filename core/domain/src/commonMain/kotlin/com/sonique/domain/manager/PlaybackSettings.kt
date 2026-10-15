@@ -31,6 +31,11 @@ data class PlaybackSettings(
     val keepServiceAlive: Boolean = false,
     val autoCheckForUpdates: Boolean = true,
     val combineLiked: Boolean = false,
+    val crossfadeEnabled: Boolean = false,
+    val crossfadeDurationMs: Int = 5000,
+    val crossfadeDjMode: Boolean = true,
+    val crossfadeSkipAlbum: Boolean = false,
+    val audioEffects: com.sonique.domain.data.player.AudioEffects = com.sonique.domain.data.player.AudioEffects.NONE,
 )
 
 sealed interface PlaybackSettingsState {

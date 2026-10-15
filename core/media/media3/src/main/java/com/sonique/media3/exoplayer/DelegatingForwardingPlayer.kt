@@ -77,6 +77,14 @@ internal class DelegatingForwardingPlayer(
      */
     var playlistNavigationProvider: PlaylistNavigationProvider? = null
 
+    /** Session commands can arrive while the idle delegate is still waiting for saved settings. */
+    var prepareWhenReady: (() -> Unit)? = null
+
+    override fun prepare() {
+        val prepare = prepareWhenReady
+        if (prepare != null) prepare() else super.prepare()
+    }
+
 
     /**
      * When true, [getPlaybackState] remaps [Player.STATE_ENDED] to [Player.STATE_BUFFERING].
@@ -201,7 +209,7 @@ internal class DelegatingForwardingPlayer(
             try {
                 player.clearVideoSurface()
             } catch (e: Exception) {
-                Logger.w(TAG, "Error clearing video surface from old delegate: ${e.message}")
+                Logger.w(TAG, "Error clearing video surface from old delegate: ${e::class.simpleName}")
             }
         }
     }
@@ -345,7 +353,7 @@ internal class DelegatingForwardingPlayer(
             try {
                 super.removeListener(listener)
             } catch (e: Exception) {
-                Logger.w(TAG, "Error removing listener during swap: ${e.message}")
+                Logger.w(TAG, "Error removing listener during swap: ${e::class.simpleName}")
             }
         }
 
@@ -399,7 +407,7 @@ internal class DelegatingForwardingPlayer(
                 listener.onMediaMetadataChanged(metadata)
                 listener.onAvailableCommandsChanged(commands)
             } catch (e: Exception) {
-                Logger.w(TAG, "Error notifying listener about media item change: ${e.message}")
+                Logger.w(TAG, "Error notifying listener about media item change: ${e::class.simpleName}")
             }
         }
     }

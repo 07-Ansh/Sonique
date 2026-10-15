@@ -61,6 +61,19 @@ internal class DataStoreManagerImpl(
             keepServiceAlive = (p[KEEP_SERVICE_ALIVE] ?: FALSE) == TRUE,
             autoCheckForUpdates = (p[AUTO_CHECK_FOR_UPDATES] ?: TRUE) == TRUE,
             combineLiked = (p[COMBINE_LOCAL_AND_YOUTUBE_LIKED] ?: FALSE) == TRUE,
+            crossfadeEnabled = (p[CROSSFADE_ENABLED] ?: FALSE) == TRUE,
+            crossfadeDurationMs = p[CROSSFADE_DURATION] ?: 5000,
+            crossfadeDjMode = (p[CROSSFADE_DJ_MODE] ?: TRUE) == TRUE,
+            crossfadeSkipAlbum = (p[CROSSFADE_SKIP_ALBUM] ?: FALSE) == TRUE,
+            audioEffects = com.sonique.domain.data.player.AudioEffects(
+                delay = if ((p[DELAY_ENABLED] ?: FALSE) == TRUE) com.sonique.domain.data.player.DelayEffect(
+                    p[DELAY_TIME_MS]?.toIntOrNull() ?: 400, p[DELAY_FEEDBACK]?.toFloatOrNull() ?: 0.45f, p[DELAY_MIX]?.toFloatOrNull() ?: 0.3f,
+                ) else null,
+                reverb = if ((p[REVERB_ENABLED] ?: FALSE) == TRUE) com.sonique.domain.data.player.ReverbEffect(
+                    runCatching { ReverbPreset.valueOf(p[REVERB_PRESET] ?: ReverbPreset.HALL.name) }.getOrDefault(ReverbPreset.HALL),
+                    p[REVERB_MIX]?.toFloatOrNull() ?: 0.35f,
+                ) else null,
+            ),
         )
     }
 

@@ -94,6 +94,7 @@ internal class SimpleMediaService :
     @UnstableApi
     override fun onCreate() {
         super.onCreate()
+        simpleMediaServiceHandler.attach()
         Logger.w("Service", "Simple Media Service Created")
 
         setMediaNotificationProvider(

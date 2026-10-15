@@ -84,31 +84,20 @@ internal class CrossfadeExoPlayerAdapter(
 
     init {
         coroutineScope.launch {
-            dataStoreManager.crossfadeEnabled.collect { enabled ->
-                crossfadeEnabled = (enabled == DataStoreManager.TRUE)
-                Logger.d(TAG, "Crossfade enabled: $crossfadeEnabled")
-            }
-        }
-        coroutineScope.launch {
-            dataStoreManager.crossfadeDuration.collect { duration ->
-                crossfadeDurationMs = duration
-                Logger.d(TAG, "Crossfade duration: $crossfadeDurationMs ms")
-            }
-        }
-        coroutineScope.launch {
-            dataStoreManager.crossfadeDjMode.collect { enabled ->
-                djCrossfadeEnabled = (enabled == DataStoreManager.TRUE)
-                Logger.d(TAG, "DJ crossfade mode: $djCrossfadeEnabled")
-            }
-        }
-        coroutineScope.launch {
-            dataStoreManager.crossfadeSkipAlbum.collect { enabled ->
-                skipCrossfadeInAlbum = (enabled == DataStoreManager.TRUE)
-                Logger.d(TAG, "Skip crossfade inside album: $skipCrossfadeInAlbum")
+            settings.state.collect { state ->
+                if (state is com.sonique.domain.manager.PlaybackSettingsState.Ready) {
+                    applyCrossfadeSettings(state.settings)
+                }
             }
         }
     }
 
+    private fun applyCrossfadeSettings(snapshot: com.sonique.domain.manager.PlaybackSettings) {
+        crossfadeEnabled = snapshot.crossfadeEnabled
+        crossfadeDurationMs = snapshot.crossfadeDurationMs
+        djCrossfadeEnabled = snapshot.crossfadeDjMode
+        skipCrossfadeInAlbum = snapshot.crossfadeSkipAlbum
+    }
 
     private val listeners = mutableListOf<MediaPlayerListener>()
 
@@ -308,6 +297,23 @@ internal class CrossfadeExoPlayerAdapter(
     init {
         currentPlayer = initialPlayerWithFilter.player
         currentPlayerFilter = initialPlayerWithFilter.filter
+        setupPlayerListenerInternal(initialPlayerWithFilter.player)
+        forwardingPlayer.prepareWhenReady = {
+            coroutineScope.launch {
+                try {
+                    awaitPlaybackResources()
+                    currentPlayer?.apply {
+                        playbackParameters = PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
+                        skipSilenceEnabled = internalSkipSilence
+                        prepare()
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Logger.e(TAG, "Session playback initialization failed", e)
+                    listeners.forEach { it.onPlayerError(PlayerError(2000, "PLAYBACK_RESOURCES_UNAVAILABLE", "Playback resources unavailable. Check settings and retry.")) }
+                }
+            }
+        }
 
         forwardingPlayer.playlistNavigationProvider =
             object : DelegatingForwardingPlayer.PlaylistNavigationProvider {
@@ -378,7 +384,14 @@ internal class CrossfadeExoPlayerAdapter(
                 .setHandleAudioBecomingNoisy(true)
                 .setSeekForwardIncrementMs(5000)
                 .setSeekBackIncrementMs(5000)
-                .apply { mediaSourceFactory?.let { setMediaSourceFactory(it) } }
+                .setMediaSourceFactory(mediaSourceFactory ?: MergingMediaSourceFactory(
+                    androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                        androidx.media3.datasource.DataSource.Factory {
+                            com.sonique.media3.service.download.DeferredDataSource { resources.await().dataSourceFactory.createDataSource() }
+                        },
+                        com.sonique.media3.di.provideExtractorFactory(),
+                    ), dataStoreManager,
+                ))
                 .setRenderersFactory(perPlayerRenderers)
                 .build()
 
@@ -476,7 +489,7 @@ internal class CrossfadeExoPlayerAdapter(
                 player.seekTo(positionMs)
                 cachedPosition = positionMs
             } catch (e: Exception) {
-                Logger.e(TAG, "Seek exception: ${e.message}", e)
+                Logger.e(TAG, "Seek exception: ${e::class.simpleName}", e)
             }
         }
     }
@@ -776,9 +789,13 @@ internal class CrossfadeExoPlayerAdapter(
     private fun getNextMediaItemIndex(): Int = queueOrder.nextIndex()
     private fun getPreviousMediaItemIndex(): Int = queueOrder.previousIndex()
 
+    private var shuffleSelectedBeforeReady = false
+    private var repeatSelectedBeforeReady = false
+
     override var shuffleModeEnabled: Boolean
         get() = internalShuffleModeEnabled
         set(value) {
+            shuffleSelectedBeforeReady = true
             if (internalShuffleModeEnabled == value) return
 
             internalShuffleModeEnabled = value
@@ -793,6 +810,7 @@ internal class CrossfadeExoPlayerAdapter(
     override var repeatMode: Int
         get() = internalRepeatMode
         set(value) {
+            repeatSelectedBeforeReady = true
             if (internalRepeatMode == value) return
             internalRepeatMode = value
             listeners.forEach { it.onRepeatModeChanged(value) }
@@ -882,7 +900,7 @@ internal class CrossfadeExoPlayerAdapter(
                 errorCodeName = error.errorCodeName,
                 message = error.message,
             )
-        Logger.e(TAG, "Playback error: ${error.message}")
+        Logger.e(TAG, "Playback error: ${error::class.simpleName}")
         listeners.forEach { it.onPlayerError(genericError) }
         transitionToState(InternalState.ERROR)
     }
@@ -962,13 +980,15 @@ internal class CrossfadeExoPlayerAdapter(
     private suspend fun awaitPlaybackResources(): MergingMediaSourceFactory {
         val snapshot = settings.awaitLoaded()
         val ready = resources.await()
+        applyCrossfadeSettings(snapshot)
+        internalAudioEffects = snapshot.audioEffects
         if (!initialSettingsApplied) {
             internalPlaybackSpeed = snapshot.speed
             internalPlaybackPitch = Math.pow(2.0, snapshot.pitch / 12.0).toFloat()
             internalSkipSilence = snapshot.skipSilence
             if (snapshot.savePlaybackState) {
-                shuffleModeEnabled = snapshot.shuffle
-                repeatMode = snapshot.repeatMode
+                if (!shuffleSelectedBeforeReady) shuffleModeEnabled = snapshot.shuffle
+                if (!repeatSelectedBeforeReady) repeatMode = snapshot.repeatMode
             }
             initialSettingsApplied = true
         }
@@ -1040,7 +1060,7 @@ internal class CrossfadeExoPlayerAdapter(
                             oldPlayer.stop()
                             oldPlayer.release()
                         } catch (e: Exception) {
-                            Logger.w(TAG, "Error releasing old player: ${e.message}")
+                            Logger.w(TAG, "Error releasing old player: ${e::class.simpleName}")
                         }
                     }
 
@@ -1052,8 +1072,8 @@ internal class CrossfadeExoPlayerAdapter(
                     pendingStartPosition = null
                     if (position > 0) {
                         player.seekTo(position)
-                        cachedPosition = position
                     }
+                    cachedPosition = position
 
                     if (internalPlayWhenReady) {
                         requestAudioFocusInternal()
@@ -1089,6 +1109,10 @@ internal class CrossfadeExoPlayerAdapter(
 
         val listener =
             object : Player.Listener {
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (player === currentPlayer) internalPlayWhenReady = playWhenReady
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     when (playbackState) {
                         Player.STATE_ENDED -> {
@@ -1173,7 +1197,7 @@ internal class CrossfadeExoPlayerAdapter(
                                     loadAndPlayTrackInternal(localCurrentMediaItemIndex, resumePositionMs, shouldPlay = true)
                                 } catch (e: Exception) {
                                     if (e is CancellationException) throw e
-                                    Logger.e(TAG, "Retry failed: ${e.message}", e)
+                                    Logger.e(TAG, "Retry failed: ${e::class.simpleName}", e)
                                     propagatePlayerError(error)
                                 }
                             }
@@ -1248,7 +1272,7 @@ internal class CrossfadeExoPlayerAdapter(
             player.stop()
             player.release()
         } catch (e: Exception) {
-            Logger.w(TAG, "Error cleaning up player: ${e.message}")
+            Logger.w(TAG, "Error cleaning up player: ${e::class.simpleName}")
         }
     }
 
@@ -1440,7 +1464,7 @@ internal class CrossfadeExoPlayerAdapter(
                 performCrossfade(nextIndex, nextPlayer, effectiveCrossfadeDurationMs, bpmSpeedRatio, keyPitchRatio)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                Logger.e(TAG, "Crossfade error: ${e.message}", e)
+                Logger.e(TAG, "Crossfade error: ${e::class.simpleName}", e)
                 setCrossfading(false)
                 seekTo(nextIndex, 0)
             }
@@ -1597,7 +1621,7 @@ internal class CrossfadeExoPlayerAdapter(
                 Logger.d(TAG, "AutoMix meta: format exists but no bpm/key data for videoId=$videoId")
             }
         } catch (e: Exception) {
-            Logger.w(TAG, "Failed to load AutoMix meta for $videoId: ${e.message}")
+            Logger.w(TAG, "Failed to load AutoMix meta for $videoId: ${e::class.simpleName}")
         }
     }
 
@@ -1873,7 +1897,7 @@ internal class CrossfadeExoPlayerAdapter(
                 oldPlayer.stop()
                 oldPlayer.release()
             } catch (e: Exception) {
-                Logger.w(TAG, "Error cleaning up old player: ${e.message}")
+                Logger.w(TAG, "Error cleaning up old player: ${e::class.simpleName}")
             }
         }
 
@@ -1991,14 +2015,15 @@ internal class CrossfadeExoPlayerAdapter(
                             precachedPlayers[mediaItem.mediaId] = PrecachedPlayer(pwf.player, mediaItem, pwf.filter)
                             Logger.d(TAG, "Precached player for index $idx")
                         } catch (e: Exception) {
-                            Logger.e(TAG, "Precaching error for $idx: ${e.message}")
+                            if (e is CancellationException) throw e
+                            Logger.e(TAG, "Precaching error for $idx: ${e::class.simpleName}")
                         }
 
                         delay(100)
                     }
                 } catch (e: Exception) {
                     if (e !is CancellationException) {
-                        Logger.e(TAG, "Precaching error: ${e.message}")
+                        Logger.e(TAG, "Precaching error: ${e::class.simpleName}")
                     }
                 }
             }

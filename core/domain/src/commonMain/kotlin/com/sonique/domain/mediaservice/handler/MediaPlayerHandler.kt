@@ -145,6 +145,10 @@ interface MediaPlayerHandler {
      
     fun mayBeNormalizeVolume()
 
+    fun attach()
+
+    fun cancelPendingRestoration()
+
     fun mayBeSaveRecentSong()
 
     fun mayBeSavePlaybackState()

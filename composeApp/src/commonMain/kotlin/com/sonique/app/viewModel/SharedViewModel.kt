@@ -367,6 +367,12 @@ class SharedViewModel(
 
     private val viewModelInitTimestamp = TimeSource.Monotonic.markNow()
 
+    private val lyricsCoordinator by lazy {
+        LyricsCoordinator(viewModelScope, RepositoryLyricsBackend(dataStoreManager, lyricsCanvasRepository), ::activeLyricsVideoId) { request, lyrics, translated, provider ->
+            updateLyrics(request.videoId, request.duration, lyrics, translated, provider)
+        }
+    }
+
     init {
         viewModelScope.launch {
             log("SharedViewModel init")
@@ -700,7 +706,7 @@ class SharedViewModel(
                         }
 
                         else -> {
-                            log("Get canvas error: ${response.message}", LogLevel.WARN)
+                            log("Get canvas error: ${response::class.simpleName}", LogLevel.WARN)
                             val cachedUrl = nowPlayingState.value?.songEntity?.canvasUrl
                             if (currentMediaId == cleanTargetId && !cachedUrl.isNullOrBlank()) {
                                 _nowPlayingScreenData.update {
@@ -835,7 +841,7 @@ class SharedViewModel(
                     }
 
                     else -> {
-                        log("Load shared media item error: ${response.message}", LogLevel.WARN)
+                        log("Load shared media item error: ${response::class.simpleName}", LogLevel.WARN)
                         makeToast("${getString(Res.string.error)}: ${response.message}")
                     }
                 }
@@ -1228,11 +1234,6 @@ class SharedViewModel(
 
     private fun activeLyricsVideoId(): String? = _nowPlayingState.value?.mediaItem?.mediaId?.removePrefix("Video")
 
-    private val lyricsCoordinator by lazy {
-        LyricsCoordinator(viewModelScope, RepositoryLyricsBackend(dataStoreManager, lyricsCanvasRepository), ::activeLyricsVideoId) { request, lyrics, translated, provider ->
-            updateLyrics(request.videoId, request.duration, lyrics, translated, provider)
-        }
-    }
 
     fun setLyricsProvider(overrideProvider: String? = null) {
         lyricsCoordinator.cancel()

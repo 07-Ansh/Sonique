@@ -16,6 +16,7 @@ internal data class PlaybackResources(
     val cache: SimpleCache,
     val mediaSourceFactory: MergingMediaSourceFactory,
     val proxy: Proxy?,
+    val dataSourceFactory: androidx.media3.datasource.DataSource.Factory,
 )
 
 /** One cache owner; factory construction waits for settings and runs off the player looper. */

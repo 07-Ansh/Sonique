@@ -749,7 +749,7 @@ class SettingsViewModel(
                 }
             }.onFailure {
                 withContext(Dispatchers.Main) {
-                    it.printStackTrace()
+                    com.sonique.logger.Logger.e("SettingsViewModel", "Operation failed", it)
                     _backupState.value = BackupRestoreState.Error(it.message ?: "Unknown error")
                     makeToast(getString(Res.string.backup_create_failed))
                     delay(3000) // Keep error state for 3 seconds
@@ -776,7 +776,7 @@ class SettingsViewModel(
                     }
                 }.onFailure {
                     withContext(Dispatchers.Main) {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("SettingsViewModel", "Operation failed", it)
                         _restoreState.value = BackupRestoreState.Error(it.message ?: "Unknown error")
                         makeToast(getString(Res.string.restore_failed))
                         delay(3000) // Keep error state for 3 seconds
@@ -988,7 +988,7 @@ class SettingsViewModel(
                             .getCookiesFromInternalDatabase(Config.YOUTUBE_MUSIC_MAIN_URL, getPackageName())
                             .toNetScapeString()
                     commonRepository.writeTextToFile(cookieItem, (getFileDir() + "/cookie.txt")).let {
-                        Logger.d("getAllGoogleAccount", "addAccount: write cookie file: $it")
+
                     }
                     accountInfoList.forEachIndexed { index, account ->
                         accountRepository
@@ -1023,7 +1023,7 @@ class SettingsViewModel(
                 false
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("SettingsViewModel", "Operation failed", e)
             Logger.e("getAllGoogleAccount", "addAccount: ${e.message}")
             dataStoreManager.setCookie(currentCookie, currentPageId)
             dataStoreManager.setLoggedIn(currentLoggedIn)
@@ -1051,7 +1051,7 @@ class SettingsViewModel(
                         Logger.w("getAllGoogleAccount", "set used: $it")
                     }
                 acc.netscapeCookie?.let { commonRepository.writeTextToFile(it, (getFileDir() + "/cookie.txt")) }.let {
-                    Logger.d("getAllGoogleAccount", "addAccount: write cookie file: $it")
+
                 }
                 dataStoreManager.setCookie(acc.cache ?: "", acc.pageId)
                 dataStoreManager.setLoggedIn(true)

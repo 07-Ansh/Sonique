@@ -196,7 +196,7 @@ class YouTube {
         }.onSuccess {
             ytMusic.proxy = it
         }.onFailure {
-            it.printStackTrace()
+            com.sonique.logger.Logger.e("YouTube", "Operation failed", it)
         }
     }
 
@@ -204,7 +204,7 @@ class YouTube {
         runCatching {
             ytMusic.updateYtdlp()
         }.onFailure {
-            it.printStackTrace()
+            com.sonique.logger.Logger.e("YouTube", "Operation failed", it)
         }
     }
 
@@ -1143,11 +1143,11 @@ class YouTube {
                         ?.ytConfigData
                         ?.visitorData
             Logger.d(TAG, "Visitor Data $visitorData")
-            Logger.d(TAG, "New Cookie $cookie")
+
             Logger.d(TAG, "Playback Tracking $playbackTracking")
             return Triple(cookie, visitorData ?: this@YouTube.visitorData ?: "", playbackTracking)
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("YouTube", "Operation failed", e)
             return Triple("", "", null)
         }
     }
@@ -1384,7 +1384,7 @@ class YouTube {
                     Logger.d(TAG, "Use saved PoToken")
                 }
                 val poToken = poTokenObject.first
-                Logger.d(TAG, "PoToken $poToken")
+
                 val playerResponse = ytMusic.noLogInPlayer(videoId, tempCookie, visitorData, poToken ?: "").body<PlayerResponse>()
                 Logger.d(TAG, "Player Response $playerResponse")
                 Logger.d(TAG, "Thumbnails " + playerResponse.videoDetails?.thumbnail)
@@ -1442,7 +1442,7 @@ class YouTube {
                                 thumbnails,
                             )
                         } catch (e: Exception) {
-                            e.printStackTrace()
+                            com.sonique.logger.Logger.e("YouTube", "Operation failed", e)
                             continue
                         }
                     }
@@ -1784,7 +1784,7 @@ class YouTube {
                 .first { (it as? JsonPrimitive)?.content?.startsWith(VISITOR_DATA_PREFIX) == true }
                 .jsonPrimitive.content
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("YouTube", "Operation failed", e)
             null
         }
 
@@ -1915,7 +1915,7 @@ class YouTube {
                     ).body<Transcript>()
                     .tryDecodeText()
             } catch (e: Exception) {
-                e.printStackTrace()
+                com.sonique.logger.Logger.e("YouTube", "Operation failed", e)
                 null
             }
         return@runCatching baseCaption to translateCaption
@@ -2055,7 +2055,7 @@ class YouTube {
                         }.onSuccess {
                             Logger.d(TAG, "Download Video Success")
                         }.onFailure {
-                            it.printStackTrace()
+                            com.sonique.logger.Logger.e("YouTube", "Operation failed", it)
                             trySend(DownloadProgress.failed(it.message ?: "Download failed"))
                         }
                     } else {
@@ -2080,12 +2080,12 @@ class YouTube {
                                 ),
                             )
                         }.onFailure { e ->
-                            e.printStackTrace()
+                            com.sonique.logger.Logger.e("YouTube", "Operation failed", e)
                             trySend(DownloadProgress.failed(e.message ?: "Download failed"))
                         }
                     }
                 }.onFailure {
-                    it.printStackTrace()
+                    com.sonique.logger.Logger.e("YouTube", "Operation failed", it)
                     Logger.d(TAG, "Player Response is null")
                     trySend(DownloadProgress.failed(it.message ?: "Player response is null"))
                 }

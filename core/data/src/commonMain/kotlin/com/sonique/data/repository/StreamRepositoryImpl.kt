@@ -303,7 +303,7 @@ internal class StreamRepositoryImpl(
                         }
                     }
                 }.onFailure {
-                    it.printStackTrace()
+                    com.sonique.logger.Logger.e("StreamRepositoryImpl", "Operation failed", it)
                     Logger.e("Stream", "Error: ${it.message}")
                     emit(null)
                 }
@@ -339,7 +339,7 @@ internal class StreamRepositoryImpl(
                     .onSuccess { response ->
                         emit(response)
                     }.onFailure {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("StreamRepositoryImpl", "Operation failed", it)
                         emit(0)
                     }
             }
@@ -362,7 +362,7 @@ internal class StreamRepositoryImpl(
                     ).onSuccess { response ->
                         emit(response)
                     }.onFailure {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("StreamRepositoryImpl", "Operation failed", it)
                         emit(0)
                     }
             }

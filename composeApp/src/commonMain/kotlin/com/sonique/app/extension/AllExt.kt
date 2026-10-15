@@ -96,7 +96,7 @@ fun parseTimestampToMilliseconds(timestamp: String): Double {
                     (minutes * 60 + seconds)
                 } catch (e: NumberFormatException) {
                      
-                    e.printStackTrace()
+                    com.sonique.logger.Logger.e("AllExt", "Operation failed", e)
                     return 0.0
                 }
             }
@@ -109,7 +109,7 @@ fun parseTimestampToMilliseconds(timestamp: String): Double {
                     (hours * 3600 + minutes * 60 + seconds)
                 } catch (e: NumberFormatException) {
                      
-                    e.printStackTrace()
+                    com.sonique.logger.Logger.e("AllExt", "Operation failed", e)
                     return 0.0
                 }
             }

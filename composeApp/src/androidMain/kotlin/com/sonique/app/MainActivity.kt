@@ -418,7 +418,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(installIntent)
         } catch (e: Exception) {
             Logger.e("Update", "Install failed: ${e.message}")
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("MainActivity", "Operation failed", e)
         }
     }
 

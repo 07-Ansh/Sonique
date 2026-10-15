@@ -416,7 +416,7 @@ private fun provideCacheDataSource(
                     .proxy(proxy)
                     .addInterceptor(
                         HttpLoggingInterceptor().apply {
-                            level = HttpLoggingInterceptor.Level.HEADERS
+                            level = HttpLoggingInterceptor.Level.NONE
                         },
                     ).callTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .connectTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)

@@ -317,7 +317,7 @@ class SearchViewModel(
                 }
                 
             } catch (e: Exception) {
-                e.printStackTrace()
+                com.sonique.logger.Logger.e("SearchViewModel", "Operation failed", e)
                 _searchScreenUIState.value = SearchScreenUIState.Error
             }
         }

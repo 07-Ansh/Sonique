@@ -225,7 +225,7 @@ internal class SongRepositoryImpl(
                             newContinuation = next.continuation
                             emit(Pair(data.toListTrack(), newContinuation))
                         }.onFailure { exception ->
-                            exception.printStackTrace()
+                            com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", exception)
                             emit(Pair(null, null))
                         }
                 } else {
@@ -295,7 +295,7 @@ internal class SongRepositoryImpl(
                             song,
                         )
                     }.onFailure {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                         emit(getSongInfoEntity(videoId).lastOrNull())
                     }
             }
@@ -310,7 +310,7 @@ internal class SongRepositoryImpl(
                     .onSuccess {
                         if (it == LikeStatus.LIKE) emit(true) else emit(false)
                     }.onFailure {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                         emit(false)
                     }
             }
@@ -327,7 +327,7 @@ internal class SongRepositoryImpl(
                             Logger.d(TAG, "Liked -> Success: $it")
                             emit(it)
                         }.onFailure {
-                            it.printStackTrace()
+                            com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                             emit(0)
                         }
                 }
@@ -345,7 +345,7 @@ internal class SongRepositoryImpl(
                             Logger.d(TAG, "Liked -> Success: $it")
                             emit(it)
                         }.onFailure {
-                            it.printStackTrace()
+                            com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                             emit(0)
                         }
                 }
@@ -385,7 +385,7 @@ internal class SongRepositoryImpl(
                         val nextContinuation = next.continuation
                         emit(Resource.Success<Pair<List<Track>, String?>>(Pair(data.toListTrack().toList(), nextContinuation)))
                     }.onFailure { exception ->
-                        exception.printStackTrace()
+                        com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", exception)
                         emit(Resource.Error<Pair<List<Track>, String?>>(exception.message.toString()))
                     }
             }
@@ -399,7 +399,7 @@ internal class SongRepositoryImpl(
                     .onSuccess { next ->
                         emit(Resource.Success(Pair(next.items.toListTrack(), next.continuation)))
                     }.onFailure {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                         emit(Resource.Error(it.message ?: "Error"))
                     }
             }

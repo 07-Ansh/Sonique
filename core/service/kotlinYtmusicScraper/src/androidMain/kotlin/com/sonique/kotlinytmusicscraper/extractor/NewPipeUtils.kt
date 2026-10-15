@@ -157,7 +157,7 @@ class NewPipeUtils(
                 url,
             )
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("NewPipeUtils", "Operation failed", e)
             null
         }
 }

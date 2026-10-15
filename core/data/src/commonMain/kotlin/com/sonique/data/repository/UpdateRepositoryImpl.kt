@@ -31,7 +31,7 @@ internal class UpdateRepositoryImpl(
             val releaseJson = json.parseToJsonElement(response.bodyAsText()).jsonObject
             releaseJson["body"]?.jsonPrimitive?.content
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("UpdateRepositoryImpl", "Operation failed", e)
             null
         }
     }
@@ -140,7 +140,7 @@ internal class UpdateRepositoryImpl(
              }
 
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("UpdateRepositoryImpl", "Operation failed", e)
             emit(UpdateStatus.Error(e.message ?: "Unknown error"))
         }
     }

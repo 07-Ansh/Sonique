@@ -386,7 +386,7 @@ internal class LocalPlaylistRepositoryImpl(
                 }
         } else {
             val e = res.exceptionOrNull()
-            e?.printStackTrace()
+            com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", e)
             emit(LocalResource.Error(e?.message ?: errorMessage))
         }
     }
@@ -465,7 +465,7 @@ internal class LocalPlaylistRepositoryImpl(
                         }
                     }.onFailure { e ->
                         Logger.e(TAG, "updateListTrackSynced: onFailure ${e.message}")
-                        e.printStackTrace()
+                        com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", e)
                         emit(false)
                     }
             }
@@ -607,7 +607,7 @@ internal class LocalPlaylistRepositoryImpl(
                         emit(LocalResource.Error("List suggestions is null"))
                     }
                 }.onFailure { e ->
-                    e.printStackTrace()
+                    com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", e)
                     emit(LocalResource.Error(e.message ?: "Error"))
                 }
         }
@@ -650,7 +650,7 @@ internal class LocalPlaylistRepositoryImpl(
                             emit(LocalResource.Error("Empty data"))
                         }
                     }.onFailure { exception ->
-                        exception.printStackTrace()
+                        com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", exception)
                         emit(LocalResource.Error(exception.message ?: "Error"))
                     }
             }
@@ -740,7 +740,7 @@ internal class LocalPlaylistRepositoryImpl(
                             emit(playlist)
                         }
                     }.onFailure { e ->
-                        e.printStackTrace()
+                        com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", e)
                         emit(emptyList())
                     }
             }

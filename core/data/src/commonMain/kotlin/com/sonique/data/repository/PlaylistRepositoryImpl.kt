@@ -196,7 +196,7 @@ internal class PlaylistRepositoryImpl(
                             Logger.w("Repository", "playlistBrowse: $playlistBrowse")
                             emit(Resource.Success<Pair<PlaylistBrowse, String?>>(Pair(playlistBrowse, continuation)))
                         }.onFailure { exception ->
-                            exception.printStackTrace()
+                            com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", exception)
                             emit(Resource.Error<Pair<PlaylistBrowse, String?>>(exception.message.toString()))
                         }
                 }
@@ -535,7 +535,7 @@ internal class PlaylistRepositoryImpl(
                                 >("Error"),
                             )
                         } catch (e: Exception) {
-                            e.printStackTrace()
+                            com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", e)
                             emit(
                                 Resource.Error<
                                     Pair<PlaylistBrowse, String?>,
@@ -607,7 +607,7 @@ internal class PlaylistRepositoryImpl(
                                     parseNextLibraryPlaylist(nextInput),
                                 )
                             }.onFailure { exception ->
-                                exception.printStackTrace()
+                                com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", exception)
                                 Logger.e("Library", "Error: ${exception.message}")
                                 continuation = null
                             }
@@ -630,7 +630,7 @@ internal class PlaylistRepositoryImpl(
                     }
                 }.onFailure { e ->
                     Logger.e("Library", "Error: ${e.message}")
-                    e.printStackTrace()
+                    com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", e)
                     val account = localDataSource.getUsedGoogleAccount()
                     val isNeeded = dataStoreManager.keepYouTubePlaylistOffline.first() == DataStoreManager.TRUE
                         && dataStoreManager.loggedIn.first() == DataStoreManager.TRUE && account != null
@@ -719,7 +719,7 @@ internal class PlaylistRepositoryImpl(
                                         parseNextLibraryPlaylist(nextInput),
                                     )
                                 }.onFailure { exception ->
-                                    exception.printStackTrace()
+                                    com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", exception)
                                     Logger.e("Mixed For You", "Error: ${exception.message}")
                                     continuation = null
                                 }
@@ -787,7 +787,7 @@ internal class PlaylistRepositoryImpl(
                                     Logger.w("LibraryAlbums", "continuation: $continuation")
                                     listItem.addAll(parseNextLibraryPlaylist(nextData.first))
                                 }.onFailure { exception ->
-                                    exception.printStackTrace()
+                                    com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", exception)
                                     Logger.e("LibraryAlbums", "Error: ${exception.message}")
                                     continuation = null
                                 }
@@ -803,7 +803,7 @@ internal class PlaylistRepositoryImpl(
                     }
                 }.onFailure { e ->
                     Logger.e("LibraryAlbums", "Error: ${e.message}")
-                    e.printStackTrace()
+                    com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", e)
                     emit(null)
                 }
         }.flowOn(Dispatchers.IO)

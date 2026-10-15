@@ -138,7 +138,7 @@ internal class AlbumRepositoryImpl(
                             ),
                         )
                     }.onFailure {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("AlbumRepositoryImpl", "Operation failed", it)
                         emit(null)
                     }
             }

@@ -857,7 +857,7 @@ internal class DataStoreManagerImpl(
                     return@runBlocking null
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                com.sonique.logger.Logger.e("DataStoreManagerImpl", "Operation failed", e)
                 return@runBlocking null
             }
         }

@@ -41,6 +41,7 @@ class SoniqueApplication :
 
     override fun onCreate() {
         super.onCreate()
+        Logger.configure(debug = BuildConfig.DEBUG)
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         startKoin {
             androidLogger(level = Level.ERROR)

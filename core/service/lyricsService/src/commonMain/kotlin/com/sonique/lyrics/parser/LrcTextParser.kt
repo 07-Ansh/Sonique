@@ -55,9 +55,8 @@ fun parseRichSyncLyrics(data: String): Lyrics {
             line.isNotBlank() && !line.trim().startsWith("[offset:")
         }
 
-    println("[parseRichSyncLyrics] Total lines: ${lines.size}, Filtered lines: ${lyricsLines.size}")
     if (lyricsLines.isNotEmpty()) {
-        println("[parseRichSyncLyrics] First line sample: ${lyricsLines.first()}")
+
     }
 
      
@@ -92,12 +91,10 @@ fun parseRichSyncLyrics(data: String): Lyrics {
             }
         } else {
             if (index < 3) {  
-                println("[parseRichSyncLyrics] Line $index failed to match: '${line.take(100)}'")
+
             }
         }
     }
-
-    println("[parseRichSyncLyrics] Parsed ${linesLyrics.size} lines successfully")
 
     return Lyrics(
         lyrics =

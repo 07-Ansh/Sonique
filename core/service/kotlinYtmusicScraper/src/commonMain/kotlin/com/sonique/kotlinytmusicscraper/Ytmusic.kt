@@ -810,7 +810,7 @@ class Ytmusic {
                     try {
                         fileSystem.delete(path)
                     } catch (e: IOException) {
-                        e.printStackTrace()
+                        com.sonique.logger.Logger.e("Ytmusic", "Operation failed", e)
                     }
                 }
                 val length = head(url).headers[HttpHeaders.ContentLength]?.toLong() ?: 0
@@ -839,7 +839,7 @@ class Ytmusic {
                                 Logger.d(TAG, "Downloaded $downloadedBytes bytes")
                                 jobDone = 1
                             }.onFailure { e ->
-                                e.printStackTrace()
+                                com.sonique.logger.Logger.e("Ytmusic", "Operation failed", e)
                                 jobDone = 1
                             }
                         }
@@ -855,7 +855,7 @@ class Ytmusic {
                                 Logger.d(TAG, "Speed: $speed KB/s")
                                 trySend(Triple(false, progress, speed))
                                     .onFailure { e ->
-                                        e?.printStackTrace()
+                                        com.sonique.logger.Logger.e("Ytmusic", "Operation failed", e)
                                     }
                             }
                         }
@@ -865,7 +865,7 @@ class Ytmusic {
                 Logger.d(TAG, "Downloaded $downloadedBytes bytes")
                 Logger.d(TAG, "Merged $pathString")
                 trySend(Triple(true, 1f, 0)).onFailure { e ->
-                    e?.printStackTrace()
+                    com.sonique.logger.Logger.e("Ytmusic", "Operation failed", e)
                 }
             }
         }
@@ -874,7 +874,7 @@ class Ytmusic {
         return try {
             return httpClient.head(url).status.value in 400..499
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("Ytmusic", "Operation failed", e)
             true
         }
     }

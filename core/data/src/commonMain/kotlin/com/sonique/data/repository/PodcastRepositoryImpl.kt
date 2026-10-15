@@ -159,7 +159,7 @@ internal class PodcastRepositoryImpl(
                                             ?.nextContinuationData
                                             ?.continuation
                                 }.onFailure {
-                                    it.printStackTrace()
+                                    com.sonique.logger.Logger.e("PodcastRepositoryImpl", "Operation failed", it)
                                     continueParam = null
                                 }
                         }

@@ -215,7 +215,7 @@ internal class CommonRepositoryImpl(
                 return true
             }
         } catch (e: IOException) {
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("CommonRepositoryImpl", "Operation failed", e)
             return false
         }
     }

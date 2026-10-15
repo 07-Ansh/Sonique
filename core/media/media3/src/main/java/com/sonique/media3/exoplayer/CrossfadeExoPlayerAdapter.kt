@@ -124,11 +124,13 @@ internal class CrossfadeExoPlayerAdapter(
     @Volatile
     private var internalVolume = 1.0f
 
-    @Volatile
-    private var internalRepeatMode = PlayerConstants.REPEAT_MODE_OFF
-
-    @Volatile
-    private var internalShuffleModeEnabled = false
+    private val queueOrder = QueueOrder<GenericMediaItem>()
+    private var internalRepeatMode: Int
+        get() = queueOrder.repeatMode
+        set(value) { queueOrder.repeatMode = value }
+    private var internalShuffleModeEnabled: Boolean
+        get() = queueOrder.shuffleEnabled
+        set(value) { queueOrder.shuffleEnabled = value }
 
     @Volatile
     private var internalPlaybackSpeed = 1.0f
@@ -293,14 +295,11 @@ internal class CrossfadeExoPlayerAdapter(
     }
 
 
-    private val playlist = mutableListOf<GenericMediaItem>()
-    private var localCurrentMediaItemIndex = -1
-
-    private var shuffleIndices = mutableListOf<Int>()
-    private var shuffleOrder = mutableListOf<Int>()
-
+    private val playlist: List<GenericMediaItem> get() = queueOrder.items
     private var currentLoadJob: Job? = null
-
+    private var localCurrentMediaItemIndex: Int
+        get() = queueOrder.currentIndex
+        set(value) { queueOrder.currentIndex = value }
 
     private val initialPlayerWithFilter = createExoPlayerInstance()
 
@@ -589,13 +588,7 @@ internal class CrossfadeExoPlayerAdapter(
         pendingStartPosition = null
         currentLoadJob?.cancel()
 
-        playlist.clear()
-        localCurrentMediaItemIndex = 0
-        playlist.add(mediaItem)
-
-        if (internalShuffleModeEnabled) {
-            createShuffleOrder()
-        }
+        queueOrder.set(mediaItem)
 
         notifyTimelineChanged("TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED")
 
@@ -607,11 +600,7 @@ internal class CrossfadeExoPlayerAdapter(
     }
 
     override fun addMediaItem(mediaItem: GenericMediaItem) {
-        playlist.add(mediaItem)
-
-        if (internalShuffleModeEnabled) {
-            createShuffleOrder()
-        }
+        queueOrder.add(mediaItem)
 
         notifyTimelineChanged("TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED")
 
@@ -628,22 +617,7 @@ internal class CrossfadeExoPlayerAdapter(
         mediaItem: GenericMediaItem,
     ) {
         if (index in 0..playlist.size) {
-            val currentIndexBeforeInsert = localCurrentMediaItemIndex
-
-            playlist.add(index, mediaItem)
-
-            if (index <= localCurrentMediaItemIndex) {
-                localCurrentMediaItemIndex++
-            }
-
-            if (internalShuffleModeEnabled) {
-                if (currentIndexBeforeInsert >= 0 && index == currentIndexBeforeInsert + 1) {
-                    val currentShufflePos = shuffleIndices.getOrNull(currentIndexBeforeInsert) ?: 0
-                    insertIntoShuffleOrder(index, currentShufflePos)
-                } else {
-                    createShuffleOrder()
-                }
-            }
+            queueOrder.insert(index, mediaItem)
 
             notifyTimelineChanged("TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED")
 
@@ -660,23 +634,21 @@ internal class CrossfadeExoPlayerAdapter(
         if (index !in playlist.indices) return
 
         coroutineScope.launch {
-            val track = playlist.removeAt(index)
+            if (index !in playlist.indices) return@launch
+            val previousIndex = localCurrentMediaItemIndex
+            val track = queueOrder.remove(index)
 
             precachedPlayers.remove(track.mediaId)?.let { cached ->
                 cleanupPlayerInternal(cached.player)
             }
 
             when {
-                index < localCurrentMediaItemIndex -> {
-                    localCurrentMediaItemIndex--
+                index < previousIndex -> {
                     clearPrecacheExceptCurrentInternal()
                     triggerPrecachingInternal()
                 }
 
-                index == localCurrentMediaItemIndex -> {
-                    if (localCurrentMediaItemIndex >= playlist.size) {
-                        localCurrentMediaItemIndex = playlist.size - 1
-                    }
+                index == previousIndex -> {
                     if (localCurrentMediaItemIndex >= 0) {
                         loadAndPlayTrackInternal(localCurrentMediaItemIndex, 0, internalPlayWhenReady)
                     } else {
@@ -690,10 +662,6 @@ internal class CrossfadeExoPlayerAdapter(
                 }
             }
 
-            if (internalShuffleModeEnabled) {
-                createShuffleOrder()
-            }
-
             notifyTimelineChanged("TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED")
         }
     }
@@ -704,28 +672,7 @@ internal class CrossfadeExoPlayerAdapter(
     ) {
         if (fromIndex !in playlist.indices || toIndex !in playlist.indices) return
 
-        val item = playlist.removeAt(fromIndex)
-        playlist.add(toIndex, item)
-
-        localCurrentMediaItemIndex =
-            when {
-                localCurrentMediaItemIndex == fromIndex -> {
-                    toIndex
-                }
-                fromIndex < localCurrentMediaItemIndex && toIndex >= localCurrentMediaItemIndex -> {
-                    localCurrentMediaItemIndex - 1
-                }
-                fromIndex > localCurrentMediaItemIndex && toIndex <= localCurrentMediaItemIndex -> {
-                    localCurrentMediaItemIndex + 1
-                }
-                else -> {
-                    localCurrentMediaItemIndex
-                }
-            }
-
-        if (internalShuffleModeEnabled) {
-            createShuffleOrder()
-        }
+        queueOrder.move(fromIndex, toIndex)
 
         notifyTimelineChanged("TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED")
 
@@ -738,9 +685,7 @@ internal class CrossfadeExoPlayerAdapter(
     override fun clearMediaItems() {
         currentLoadJob?.cancel()
         pendingStartPosition = null
-        playlist.clear()
-        localCurrentMediaItemIndex = -1
-        clearShuffleOrder()
+        queueOrder.clear()
         notifyTimelineChanged("TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED")
 
         coroutineScope.launch {
@@ -759,14 +704,10 @@ internal class CrossfadeExoPlayerAdapter(
             if (index !in playlist.indices) return@launch
 
             val oldItem = playlist.getOrNull(index)
-            playlist[index] = mediaItem
+            queueOrder.replace(index, mediaItem)
 
             precachedPlayers.remove(mediaItem.mediaId)?.let { cached ->
                 cleanupPlayerInternal(cached.player)
-            }
-
-            if (internalShuffleModeEnabled) {
-                createShuffleOrder()
             }
 
             notifyTimelineChanged("TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED")
@@ -782,20 +723,9 @@ internal class CrossfadeExoPlayerAdapter(
 
     override fun getMediaItemAt(index: Int): GenericMediaItem? = playlist.getOrNull(index)
 
-    override fun getCurrentMediaTimeLine(): List<GenericMediaItem> =
-        if (internalShuffleModeEnabled) {
-            shuffleOrder.mapNotNull { shuffledIndex -> playlist.getOrNull(shuffledIndex) }
-        } else {
-            playlist.toList()
-        }
+    override fun getCurrentMediaTimeLine(): List<GenericMediaItem> = queueOrder.timeline()
 
-    override fun getUnshuffledIndex(shuffledIndex: Int): Int =
-        if (internalShuffleModeEnabled) {
-            shuffleOrder.getOrNull(shuffledIndex) ?: -1
-        } else {
-            shuffledIndex
-        }
-
+    override fun getUnshuffledIndex(shuffledIndex: Int): Int = queueOrder.originalIndex(shuffledIndex)
 
     override val isPlaying: Boolean
         get() = internalState == InternalState.PLAYING
@@ -841,91 +771,10 @@ internal class CrossfadeExoPlayerAdapter(
             }
 
 
-    override fun hasNextMediaItem(): Boolean =
-        when (internalRepeatMode) {
-            PlayerConstants.REPEAT_MODE_ONE -> true
-            PlayerConstants.REPEAT_MODE_ALL -> true
-            else -> localCurrentMediaItemIndex < playlist.size - 1
-        }
-
-    override fun hasPreviousMediaItem(): Boolean =
-        when (internalRepeatMode) {
-            PlayerConstants.REPEAT_MODE_ONE -> true
-            PlayerConstants.REPEAT_MODE_ALL -> true
-            else -> localCurrentMediaItemIndex > 0
-        }
-
-    private fun getNextMediaItemIndex(): Int =
-        when (internalRepeatMode) {
-            PlayerConstants.REPEAT_MODE_ONE -> {
-                localCurrentMediaItemIndex
-            }
-            PlayerConstants.REPEAT_MODE_ALL -> {
-                if (internalShuffleModeEnabled && shuffleOrder.isNotEmpty()) {
-                    val currentShufflePos = shuffleIndices.getOrNull(localCurrentMediaItemIndex) ?: 0
-                    val nextShufflePos = (currentShufflePos + 1) % shuffleOrder.size
-                    shuffleOrder.getOrNull(nextShufflePos) ?: localCurrentMediaItemIndex
-                } else {
-                    if (localCurrentMediaItemIndex < playlist.size - 1) {
-                        localCurrentMediaItemIndex + 1
-                    } else {
-                        0
-                    }
-                }
-            }
-            else -> {
-                if (internalShuffleModeEnabled && shuffleOrder.isNotEmpty()) {
-                    val currentShufflePos = shuffleIndices.getOrNull(localCurrentMediaItemIndex) ?: 0
-                    val nextShufflePos = currentShufflePos + 1
-                    if (nextShufflePos < shuffleOrder.size) {
-                        shuffleOrder.getOrNull(nextShufflePos) ?: localCurrentMediaItemIndex
-                    } else {
-                        localCurrentMediaItemIndex
-                    }
-                } else {
-                    (localCurrentMediaItemIndex + 1).coerceAtMost(playlist.size - 1)
-                }
-            }
-        }
-
-    private fun getPreviousMediaItemIndex(): Int =
-        when (internalRepeatMode) {
-            PlayerConstants.REPEAT_MODE_ONE -> {
-                localCurrentMediaItemIndex
-            }
-            PlayerConstants.REPEAT_MODE_ALL -> {
-                if (internalShuffleModeEnabled && shuffleOrder.isNotEmpty()) {
-                    val currentShufflePos = shuffleIndices.getOrNull(localCurrentMediaItemIndex) ?: 0
-                    val prevShufflePos =
-                        if (currentShufflePos > 0) {
-                            currentShufflePos - 1
-                        } else {
-                            shuffleOrder.size - 1
-                        }
-                    shuffleOrder.getOrNull(prevShufflePos) ?: localCurrentMediaItemIndex
-                } else {
-                    if (localCurrentMediaItemIndex > 0) {
-                        localCurrentMediaItemIndex - 1
-                    } else {
-                        playlist.size - 1
-                    }
-                }
-            }
-            else -> {
-                if (internalShuffleModeEnabled && shuffleOrder.isNotEmpty()) {
-                    val currentShufflePos = shuffleIndices.getOrNull(localCurrentMediaItemIndex) ?: 0
-                    val prevShufflePos = currentShufflePos - 1
-                    if (prevShufflePos >= 0) {
-                        shuffleOrder.getOrNull(prevShufflePos) ?: localCurrentMediaItemIndex
-                    } else {
-                        localCurrentMediaItemIndex
-                    }
-                } else {
-                    (localCurrentMediaItemIndex - 1).coerceAtLeast(0)
-                }
-            }
-        }
-
+    override fun hasNextMediaItem(): Boolean = queueOrder.hasNext()
+    override fun hasPreviousMediaItem(): Boolean = queueOrder.hasPrevious()
+    private fun getNextMediaItemIndex(): Int = queueOrder.nextIndex()
+    private fun getPreviousMediaItemIndex(): Int = queueOrder.previousIndex()
 
     override var shuffleModeEnabled: Boolean
         get() = internalShuffleModeEnabled
@@ -933,12 +782,6 @@ internal class CrossfadeExoPlayerAdapter(
             if (internalShuffleModeEnabled == value) return
 
             internalShuffleModeEnabled = value
-
-            if (value) {
-                createShuffleOrder()
-            } else {
-                clearShuffleOrder()
-            }
 
             val mediaItemList = getShuffledMediaItemList()
             listeners.forEach { it.onShuffleModeEnabledChanged(value, mediaItemList) }
@@ -1492,7 +1335,7 @@ internal class CrossfadeExoPlayerAdapter(
                 }
 
                 else -> {
-                    if (localCurrentMediaItemIndex < playlist.size - 1) {
+                    if (hasNextMediaItem()) {
                         seekToNext()
                     } else {
                         notifyEqualizerIntent(false)
@@ -2133,27 +1976,8 @@ internal class CrossfadeExoPlayerAdapter(
         precacheJob =
             coroutineScope.launch {
                 try {
-                    val indicesToPrecache = mutableListOf<Int>()
-
-                    val index = localCurrentMediaItemIndex
-                    for (i in 1..maxPrecacheCount) {
-                        val nextIndex =
-                            when (internalRepeatMode) {
-                                PlayerConstants.REPEAT_MODE_ALL -> {
-                                    (index + i) % playlist.size
-                                }
-                                else -> {
-                                    val next = index + i
-                                    if (next < playlist.size) next else break
-                                }
-                            }
-
-                        if (nextIndex != localCurrentMediaItemIndex &&
-                            !precachedPlayers.containsKey(playlist.getOrNull(nextIndex)?.mediaId)
-                        ) {
-                            indicesToPrecache.add(nextIndex)
-                        }
-                    }
+                    val indicesToPrecache = queueOrder.upcomingIndices(maxPrecacheCount)
+                        .filter { !precachedPlayers.containsKey(playlist.getOrNull(it)?.mediaId) }
 
                     for (idx in indicesToPrecache) {
                         if (!isActive) break
@@ -2209,81 +2033,7 @@ internal class CrossfadeExoPlayerAdapter(
     }
 
 
-    private fun createShuffleOrder() {
-        if (playlist.isEmpty()) {
-            shuffleIndices.clear()
-            shuffleOrder.clear()
-            return
-        }
-
-        val indices = playlist.indices.toMutableList()
-
-        val currentIndex = localCurrentMediaItemIndex
-        if (currentIndex in indices) {
-            indices.removeAt(currentIndex)
-        }
-
-        indices.shuffle()
-
-        if (currentIndex in playlist.indices) {
-            indices.add(0, currentIndex)
-        }
-
-        shuffleOrder.clear()
-        shuffleOrder.addAll(indices)
-
-        shuffleIndices.clear()
-        shuffleIndices.addAll(List(playlist.size) { 0 })
-        shuffleOrder.forEachIndexed { shuffledPos, originalIndex ->
-            shuffleIndices[originalIndex] = shuffledPos
-        }
-
-        Logger.d(TAG, "Created shuffle order: $shuffleOrder")
-    }
-
-    private fun clearShuffleOrder() {
-        shuffleIndices.clear()
-        shuffleOrder.clear()
-        Logger.d(TAG, "Cleared shuffle order")
-    }
-
-    private fun insertIntoShuffleOrder(
-        insertedOriginalIndex: Int,
-        afterShufflePos: Int,
-    ) {
-        if (playlist.isEmpty() || insertedOriginalIndex !in playlist.indices) {
-            return
-        }
-
-        for (i in shuffleOrder.indices) {
-            if (shuffleOrder[i] >= insertedOriginalIndex) {
-                shuffleOrder[i]++
-            }
-        }
-
-        val insertPos = (afterShufflePos + 1).coerceIn(0, shuffleOrder.size)
-        shuffleOrder.add(insertPos, insertedOriginalIndex)
-
-        shuffleIndices.clear()
-        shuffleIndices.addAll(List(playlist.size) { 0 })
-        shuffleOrder.forEachIndexed { shuffledPos, origIndex ->
-            if (origIndex < shuffleIndices.size) {
-                shuffleIndices[origIndex] = shuffledPos
-            }
-        }
-
-        Logger.d(
-            TAG,
-            "Inserted index $insertedOriginalIndex into shuffle at position $insertPos (after shuffle pos $afterShufflePos)",
-        )
-    }
-
-    private fun getShuffledMediaItemList(): List<GenericMediaItem> {
-        if (!internalShuffleModeEnabled || shuffleOrder.isEmpty()) {
-            return playlist.toList()
-        }
-        return shuffleOrder.mapNotNull { playlist.getOrNull(it) }
-    }
+    private fun getShuffledMediaItemList(): List<GenericMediaItem> = queueOrder.timeline()
 
     private fun notifyTimelineChanged(reason: String) {
         val list = getShuffledMediaItemList()

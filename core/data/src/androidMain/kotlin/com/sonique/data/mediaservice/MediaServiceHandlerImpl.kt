@@ -49,7 +49,6 @@ import com.sonique.domain.extension.toGenericMediaItem
 import com.sonique.domain.extension.toSongEntity
 import com.sonique.domain.manager.PlaybackSettingsStore
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.manager.DataStoreManager.Values.FALSE
 import com.sonique.domain.manager.DataStoreManager.Values.TRUE
@@ -119,15 +118,36 @@ internal class MediaServiceHandlerImpl(
     private val context: Context = getKoin().get()
     override val player: MediaPlayerInterface = getKoin().get()
     private val settings: PlaybackSettingsStore = getKoin().get()
-    private var queueRevision = 0L
-    private var restoreJob: Job? = null
     private var settingsApplied = false
-    private data class SavedPlayback(
-        val mediaId: String, val position: Long, val playlistName: String, val tracks: List<Track>,
-        val shuffle: Boolean, val repeat: Int, val saveQueue: Boolean, val saveModes: Boolean,
+    private val persistence = PlaybackPersistenceCoordinator(
+        playerScope = coroutineScope,
+        writerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        read = {
+            applyInitialSettings()
+            val snapshot = settings.awaitLoaded()
+            if (!snapshot.saveRecentSong || snapshot.recentMediaId.isEmpty()) null
+            else {
+                val track = songRepository.getSongById(snapshot.recentMediaId).firstOrNull()?.toTrack()
+                if (track == null) null else RestoredPlayback(snapshot, track,
+                    songRepository.getSavedQueue().firstOrNull()?.firstOrNull()?.listTrack?.toList()
+                        ?.takeIf { tracks -> tracks.any { it.videoId == track.videoId } } ?: listOf(track))
+            }
+        },
+        write = { snapshot ->
+            if (snapshot.saveQueue) {
+                songRepository.recoverQueue(ArrayList(snapshot.tracks))
+                dataStoreManager.saveRecentSong(snapshot.mediaId, snapshot.position)
+                dataStoreManager.setPlaylistFromSaved(snapshot.playlistName)
+            }
+            if (snapshot.saveModes) dataStoreManager.recoverShuffleAndRepeatKey(snapshot.shuffle, snapshot.repeat)
+        },
+        onError = { event, error ->
+            Logger.e(TAG, event, error)
+            coroutineScope.launch {
+                pushPlayerError(PlayerError(2000, "PLAYBACK_PERSISTENCE_FAILED", "Playback state could not be saved or restored. Please retry."))
+            }
+        },
     )
-    private val saveRequests = Channel<SavedPlayback>(Channel.CONFLATED)
-    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private suspend fun applyInitialSettings() {
         val snapshot = settings.awaitLoaded()
@@ -143,11 +163,7 @@ internal class MediaServiceHandlerImpl(
         settingsApplied = true
     }
 
-    private fun supersedeRestoration() {
-        queueRevision++
-        restoreJob?.cancel()
-        restoreJob = null
-    }
+    private fun supersedeRestoration() = persistence.supersedeRestoration()
 
 
 
@@ -276,21 +292,6 @@ internal class MediaServiceHandlerImpl(
         getSkipSegmentsJob = Job()
         getFormatJob = Job()
         jobWatchtime = Job()
-        persistenceScope.launch {
-            for (snapshot in saveRequests) {
-                try {
-                    if (snapshot.saveQueue) {
-                        songRepository.recoverQueue(ArrayList(snapshot.tracks))
-                        dataStoreManager.saveRecentSong(snapshot.mediaId, snapshot.position)
-                        dataStoreManager.setPlaylistFromSaved(snapshot.playlistName)
-                    }
-                    if (snapshot.saveModes) dataStoreManager.recoverShuffleAndRepeatKey(snapshot.shuffle, snapshot.repeat)
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    Logger.e(TAG, "Playback state save failed", e)
-                }
-            }
-        }
         _nowPlaying.value = player.currentMediaItem
         mayBeRestoreQueue()
         coroutineScope.launch {
@@ -1782,7 +1783,7 @@ internal class MediaServiceHandlerImpl(
             val mediaId = player.currentMediaItem?.mediaId?.removePrefix(MERGING_DATA_TYPE.VIDEO) ?: return@launch
             val tracks = queueData.value.data.listTracks.toList()
             if (!settingsApplied || tracks.isEmpty()) return@launch
-            saveRequests.trySend(SavedPlayback(mediaId, player.contentPosition,
+            persistence.save(PlaybackSnapshot(mediaId, player.contentPosition,
                 queueData.value.data.playlistName.orEmpty(), tracks, player.shuffleModeEnabled, player.repeatMode,
                 snapshot.saveRecentSong, snapshot.savePlaybackState))
         }
@@ -1859,32 +1860,15 @@ internal class MediaServiceHandlerImpl(
     override fun mayBeSavePlaybackState() = mayBeSaveRecentSong()
 
     override fun mayBeRestoreQueue() {
-        restoreJob?.cancel()
-        val revision = queueRevision
-        restoreJob = coroutineScope.launch {
-            try {
-                applyInitialSettings()
-                val snapshot = settings.awaitLoaded()
-                if (!snapshot.saveRecentSong || snapshot.recentMediaId.isEmpty()) return@launch
-                val track = songRepository.getSongById(snapshot.recentMediaId).firstOrNull()?.toTrack() ?: return@launch
-                val savedQueue = songRepository.getSavedQueue().firstOrNull()?.firstOrNull()?.listTrack
-                if (queueRevision != revision) return@launch
-                // Everything below runs on the player dispatcher without suspension. Explicit commands invalidate the read above.
-                restoreJob = null
-                setQueueData(QueueData.Data(
-                    listTracks = savedQueue?.toCollection(arrayListOf()) ?: arrayListOf(track),
-                    firstPlayedTrack = track, playlistId = LOCAL_PLAYLIST_ID_SAVED_QUEUE,
-                    playlistName = snapshot.playlistName, playlistType = PlaylistType.PLAYLIST, continuation = null,
-                ))
-                val index = savedQueue?.indexOfFirst { it.videoId == track.videoId }?.takeIf { it >= 0 } ?: 0
-                addMediaItem(track.toGenericMediaItem(), playWhenReady = false)
-                player.seekTo(snapshot.recentPosition)
-                loadPlaylistOrAlbum(index)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Logger.e(TAG, "Playback restore failed", e)
-                onPlayerError(PlayerError(2000, "PLAYBACK_RESTORE_FAILED", "Playback could not be restored. Please retry."))
-            }
+        persistence.restore { restored ->
+            setQueueData(QueueData.Data(
+                listTracks = restored.tracks.toCollection(arrayListOf()),
+                firstPlayedTrack = restored.track, playlistId = LOCAL_PLAYLIST_ID_SAVED_QUEUE,
+                playlistName = restored.settings.playlistName, playlistType = PlaylistType.PLAYLIST, continuation = null,
+            ))
+            addMediaItem(restored.track.toGenericMediaItem(), playWhenReady = false)
+            player.seekTo(restored.settings.recentPosition)
+            loadPlaylistOrAlbum(restored.index)
         }
     }
 
@@ -1896,8 +1880,8 @@ internal class MediaServiceHandlerImpl(
 
              
             mayBeSaveRecentSong()
-            supersedeRestoration()
             mayBeSavePlaybackState()
+            persistence.finish()
 
              
             player.removeListener(this)

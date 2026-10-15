@@ -87,7 +87,7 @@ class ListenTogetherClient(
      * Read on every connection attempt rather than captured once, so changing the server in
      * settings takes effect on the next connect instead of needing the screen to be recreated.
      */
-    private val serverUrl: () -> String = { DEFAULT_SERVER_URL },
+    private val serverUrl: suspend () -> String = { DEFAULT_SERVER_URL },
     /**
      * MUST be monotonic — [ServerClock] compares it against itself. The default is Kotlin's own
      * monotonic source, which needs no expect/actual; a platform with a better one (Android's

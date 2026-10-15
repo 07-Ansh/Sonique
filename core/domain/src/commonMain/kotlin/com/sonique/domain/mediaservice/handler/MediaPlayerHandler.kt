@@ -145,7 +145,7 @@ interface MediaPlayerHandler {
      
     fun mayBeNormalizeVolume()
 
-    fun mayBeSaveRecentSong(runBlocking: Boolean = false)
+    fun mayBeSaveRecentSong()
 
     fun mayBeSavePlaybackState()
 

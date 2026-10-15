@@ -1,5 +1,9 @@
 package com.sonique.media3.service.download
 
+import android.os.Looper
+import androidx.media3.datasource.DataSource
+import com.sonique.media3.di.PlaybackResourceProvider
+import com.sonique.media3.di.PlaybackResources
 import android.content.Context
 import java.util.concurrent.TimeUnit
 import androidx.core.net.toUri
@@ -45,7 +49,7 @@ import java.util.concurrent.Executors
 @UnstableApi
 internal class DownloadUtils(
     private val context: Context,
-    private val playerCache: SimpleCache,
+    private val resources: PlaybackResourceProvider,
     private val downloadCache: SimpleCache,
     private val dataStoreManager: DataStoreManager,
     private val streamRepository: StreamRepository,
@@ -54,15 +58,20 @@ internal class DownloadUtils(
 ) : DownloadHandler {
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-    private val dataSourceFactory =
+    private val dataSourceFactory = DataSource.Factory {
+        DeferredDataSource { createDataSourceFactory(resources.await()).createDataSource() }
+    }
+
+    private fun createDataSourceFactory(ready: PlaybackResources): DataSource.Factory =
         ResolvingDataSource.Factory(
             CacheDataSource
                 .Factory()
-                .setCache(playerCache)
+                .setCache(ready.cache)
                 .setUpstreamDataSourceFactory(
                     OkHttpDataSource.Factory(
                         OkHttpClient
                             .Builder()
+                            .proxy(ready.proxy)
                             .connectTimeout(30, TimeUnit.SECONDS)
                             .readTimeout(30, TimeUnit.SECONDS)
                             .build(),
@@ -74,6 +83,7 @@ internal class DownloadUtils(
             Logger.w("Stream", mediaId.startsWith(MERGING_DATA_TYPE.VIDEO).toString())
             var dataSpecReturn: DataSpec = dataSpec
             var resolved = false
+            check(Looper.myLooper() != Looper.getMainLooper()) { "Download resolution requires a Media3 worker" }
             runBlocking(Dispatchers.IO) {
                 if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
                     val id = mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
@@ -335,7 +345,13 @@ internal class DownloadUtils(
                         }
                         when (download.state) {
                             Download.STATE_COMPLETED -> {
-                                playerCache.removeResource(id)
+                                coroutineScope.launch {
+                                    try { resources.await().cache.removeResource(id) }
+                                    catch (e: Exception) {
+                                        if (e is kotlinx.coroutines.CancellationException) throw e
+                                        Logger.e("Download", "Completed download cache cleanup failed", e)
+                                    }
+                                }
                             }
 
                             Download.STATE_DOWNLOADING -> {

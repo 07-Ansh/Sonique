@@ -39,11 +39,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named
-import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
 
 @UnstableApi
@@ -62,7 +60,8 @@ internal class SimpleMediaService :
     private val simpleMediaSessionCallback: MediaLibrarySession.Callback by inject<MediaLibrarySession.Callback>()
 
     private val simpleMediaServiceHandler: MediaPlayerHandler by inject<MediaPlayerHandler>()
-    private val dataStoreManager: DataStoreManager by inject<DataStoreManager>()
+    private val settings by inject<com.sonique.domain.manager.PlaybackSettingsStore>()
+    private var keepAliveJob: kotlinx.coroutines.Job? = null
 
     private val binder = MusicBinder()
 
@@ -128,7 +127,13 @@ internal class SimpleMediaService :
         val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
         controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())
 
-        if (runBlocking { dataStoreManager.keepServiceAlive.first() == DataStoreManager.TRUE }) {
+        keepAliveJob = coroutineScope.launch {
+            val keepAlive = try { settings.awaitLoaded().keepServiceAlive } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Logger.e("Service", "Settings unavailable during service initialization", e)
+                return@launch
+            }
+            if (!keepAlive || mediaSession == null) return@launch
             val notificationManager = getSystemService<NotificationManager>()
             notificationManager?.run {
                 createNotificationChannel(
@@ -145,7 +150,7 @@ internal class SimpleMediaService :
             }
             playerNotificationManager =
                 PlayerNotificationManager
-                    .Builder(this, 2026, "media_playback_channel")
+                    .Builder(this@SimpleMediaService, 2026, "media_playback_channel")
                     .setNotificationListener(
                         object : PlayerNotificationManager.NotificationListener {
                             override fun onNotificationPosted(
@@ -206,7 +211,7 @@ internal class SimpleMediaService :
     @UnstableApi
     fun release() {
         Logger.w("Service", "Starting release process")
-        runBlocking {
+        keepAliveJob?.cancel()
             try {
                 mediaSession?.run {
                     this.player.pause()
@@ -219,11 +224,11 @@ internal class SimpleMediaService :
             } catch (e: Exception) {
                 Logger.e("Service", "Error during release")
             }
-        }
     }
 
     @UnstableApi
     override fun onDestroy() {
+        keepAliveJob?.cancel()
         super.onDestroy()
         Logger.w("Service", "Simple Media Service Destroyed")
         if (simpleMediaServiceHandler.shouldReleaseOnTaskRemoved()) {
@@ -242,7 +247,7 @@ internal class SimpleMediaService :
         if (simpleMediaServiceHandler.shouldReleaseOnTaskRemoved()) {
             release()
             super.onTaskRemoved(rootIntent)
-            exitProcess(0)
+            stopSelf()
         }
     }
 

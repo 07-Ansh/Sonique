@@ -24,6 +24,9 @@ import com.sonique.domain.data.player.GenericMediaItem
 import com.sonique.domain.data.player.GenericPlaybackParameters
 import com.sonique.domain.data.player.PlayerConstants
 import com.sonique.domain.data.player.PlayerError
+import android.os.Looper
+import com.sonique.domain.manager.PlaybackSettingsStore
+import com.sonique.media3.di.PlaybackResourceProvider
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.mediaservice.player.MediaPlayerInterface
 import com.sonique.domain.mediaservice.player.MediaPlayerListener
@@ -59,7 +62,8 @@ internal class CrossfadeExoPlayerAdapter(
     private val context: Context,
     private val coroutineScope: CoroutineScope,
     private val dataStoreManager: DataStoreManager,
-    private val mediaSourceFactory: MergingMediaSourceFactory,
+    private val resources: PlaybackResourceProvider,
+    private val settings: PlaybackSettingsStore,
     private val audioAttributes: AudioAttributes,
     private val streamRepository: StreamRepository,
 ) : MediaPlayerInterface {
@@ -326,7 +330,8 @@ internal class CrossfadeExoPlayerAdapter(
         val filter: CrossfadeFilterAudioProcessor,
     )
 
-    private fun createExoPlayerInstance(): PlayerWithFilter {
+    private fun createExoPlayerInstance(mediaSourceFactory: MergingMediaSourceFactory? = null): PlayerWithFilter {
+        check(Looper.myLooper() == Looper.getMainLooper()) { "Players must be created on the main looper" }
         val crossfadeFilter = CrossfadeFilterAudioProcessor()
         val echo = EchoAudioProcessor { internalAudioEffects }
         val reverb = ConvolutionReverbAudioProcessor { internalAudioEffects }
@@ -374,10 +379,12 @@ internal class CrossfadeExoPlayerAdapter(
                 .setHandleAudioBecomingNoisy(true)
                 .setSeekForwardIncrementMs(5000)
                 .setSeekBackIncrementMs(5000)
-                .setMediaSourceFactory(mediaSourceFactory)
+                .apply { mediaSourceFactory?.let { setMediaSourceFactory(it) } }
                 .setRenderersFactory(perPlayerRenderers)
                 .build()
 
+        player.playbackParameters = PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
+        player.skipSilenceEnabled = internalSkipSilence
         return PlayerWithFilter(player, crossfadeFilter)
     }
 
@@ -459,7 +466,12 @@ internal class CrossfadeExoPlayerAdapter(
         internalAudioEffects = effects
     }
 
+    private var pendingStartPosition: Long? = null
+
     override fun seekTo(positionMs: Long) {
+        if (currentLoadJob?.isActive == true || internalState == InternalState.PREPARING || currentPlayer?.mediaItemCount == 0) {
+            pendingStartPosition = positionMs
+        }
         currentPlayer?.let { player ->
             try {
                 player.seekTo(positionMs)
@@ -567,13 +579,14 @@ internal class CrossfadeExoPlayerAdapter(
     override fun prepare() {
         if (playlist.isNotEmpty() && localCurrentMediaItemIndex >= 0) {
             coroutineScope.launch {
-                loadAndPlayTrackInternal(localCurrentMediaItemIndex, 0, false)
+                loadAndPlayTrackInternal(localCurrentMediaItemIndex, 0, internalPlayWhenReady)
             }
         }
     }
 
 
     override fun setMediaItem(mediaItem: GenericMediaItem) {
+        pendingStartPosition = null
         currentLoadJob?.cancel()
 
         playlist.clear()
@@ -723,6 +736,8 @@ internal class CrossfadeExoPlayerAdapter(
     }
 
     override fun clearMediaItems() {
+        currentLoadJob?.cancel()
+        pendingStartPosition = null
         playlist.clear()
         localCurrentMediaItemIndex = -1
         clearShuffleOrder()
@@ -1099,6 +1114,24 @@ internal class CrossfadeExoPlayerAdapter(
     }
 
 
+    private var initialSettingsApplied = false
+
+    private suspend fun awaitPlaybackResources(): MergingMediaSourceFactory {
+        val snapshot = settings.awaitLoaded()
+        val ready = resources.await()
+        if (!initialSettingsApplied) {
+            internalPlaybackSpeed = snapshot.speed
+            internalPlaybackPitch = Math.pow(2.0, snapshot.pitch / 12.0).toFloat()
+            internalSkipSilence = snapshot.skipSilence
+            if (snapshot.savePlaybackState) {
+                shuffleModeEnabled = snapshot.shuffle
+                repeatMode = snapshot.repeatMode
+            }
+            initialSettingsApplied = true
+        }
+        return ready.mediaSourceFactory
+    }
+
     private fun loadAndPlayTrackInternal(
         index: Int,
         startPositionMs: Long,
@@ -1108,12 +1141,15 @@ internal class CrossfadeExoPlayerAdapter(
 
         val mediaItem = playlist[index]
         val videoId = mediaItem.mediaId
+        internalPlayWhenReady = shouldPlay
+        transitionToState(InternalState.PREPARING)
 
         currentLoadJob?.cancel()
 
         currentLoadJob =
             coroutineScope.launch {
                 try {
+                    val readyFactory = awaitPlaybackResources()
                     transitionToState(InternalState.PREPARING)
 
                     listeners.forEach {
@@ -1132,7 +1168,7 @@ internal class CrossfadeExoPlayerAdapter(
                         playerFilter = cachedPlayerEntry.filter
                     } else {
                         Logger.d(TAG, "Creating new player for $videoId")
-                        val pwf = createExoPlayerInstance()
+                        val pwf = createExoPlayerInstance(readyFactory)
                         player = pwf.player
                         playerFilter = pwf.filter
                         player.setMediaItem(mediaItem.toMedia3MediaItem())
@@ -1169,12 +1205,14 @@ internal class CrossfadeExoPlayerAdapter(
                     player.playbackParameters = PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
                     player.skipSilenceEnabled = internalSkipSilence
 
-                    if (startPositionMs > 0) {
-                        player.seekTo(startPositionMs)
-                        cachedPosition = startPositionMs
+                    val position = pendingStartPosition ?: startPositionMs
+                    pendingStartPosition = null
+                    if (position > 0) {
+                        player.seekTo(position)
+                        cachedPosition = position
                     }
 
-                    if (shouldPlay) {
+                    if (internalPlayWhenReady) {
                         requestAudioFocusInternal()
                         player.play()
                         transitionToState(InternalState.PLAYING)
@@ -1194,7 +1232,8 @@ internal class CrossfadeExoPlayerAdapter(
                     triggerPrecachingInternal()
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    Logger.e(TAG, "Load track error: ${e.message}", e)
+                    Logger.e(TAG, "Load track error", e)
+                    listeners.forEach { it.onPlayerError(PlayerError(2000, "PLAYBACK_RESOURCES_UNAVAILABLE", "Playback resources unavailable. Check settings and retry.")) }
                     forwardingPlayer.suppressPlaybackEnded = false
                     transitionToState(InternalState.ERROR)
                 }
@@ -1482,7 +1521,7 @@ internal class CrossfadeExoPlayerAdapter(
                     nextPlayer = cachedPlayerEntry.player
                     nextFilter = cachedPlayerEntry.filter
                 } else {
-                    val pwf = createExoPlayerInstance()
+                    val pwf = createExoPlayerInstance(awaitPlaybackResources())
                     nextPlayer = pwf.player
                     nextFilter = pwf.filter
                     nextPlayer.setMediaItem(nextMediaItem.toMedia3MediaItem())
@@ -2122,7 +2161,7 @@ internal class CrossfadeExoPlayerAdapter(
                         val mediaItem = playlist.getOrNull(idx) ?: continue
 
                         try {
-                            val pwf = createExoPlayerInstance()
+                            val pwf = createExoPlayerInstance(awaitPlaybackResources())
                             pwf.player.setMediaItem(mediaItem.toMedia3MediaItem())
                             pwf.player.prepare()
                             precachedPlayers[mediaItem.mediaId] = PrecachedPlayer(pwf.player, mediaItem, pwf.filter)

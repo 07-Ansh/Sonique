@@ -14,6 +14,7 @@ import com.sonique.common.SponsorBlockType
 import com.sonique.domain.data.model.network.ProxyConfiguration
 import com.sonique.domain.data.player.ReverbPreset
 import com.sonique.domain.manager.DataStoreManager
+import com.sonique.domain.manager.PlaybackSettings
 import com.sonique.domain.manager.DataStoreManager.Values.FALSE
 import com.sonique.domain.manager.DataStoreManager.Values.GITHUB
 import com.sonique.domain.manager.DataStoreManager.Values.LOCAL_PLAYLIST_FILTER_OLDER_FIRST
@@ -30,13 +31,39 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import com.sonique.common.QUALITY as COMMON_QUALITY
 
 internal class DataStoreManagerImpl(
     private val settingsDataStore: DataStore<Preferences>,
 ) : DataStoreManager {
+    override val playbackSettings: Flow<PlaybackSettings> = settingsDataStore.data.map { p ->
+        PlaybackSettings(
+            skipSilence = (p[SKIP_SILENT] ?: FALSE) == TRUE,
+            normalizeVolume = (p[NORMALIZE_VOLUME] ?: FALSE) == TRUE,
+            savePlaybackState = (p[SAVE_STATE_OF_PLAYBACK] ?: FALSE) == TRUE,
+            shuffle = (p[SHUFFLE_KEY] ?: FALSE) == TRUE,
+            repeatMode = when (p[REPEAT_KEY] ?: REPEAT_MODE_OFF) { REPEAT_ONE -> 1; REPEAT_ALL -> 2; else -> 0 },
+            speed = p[PLAYBACK_SPEED] ?: 1f,
+            pitch = p[PITCH] ?: 0,
+            cacheSizeMb = p[MAX_SONG_CACHE_SIZE] ?: 2048,
+            proxy = if ((p[USING_PROXY] ?: FALSE) == TRUE) ProxyConfiguration(
+                p[PROXY_HOST] ?: "", p[PROXY_PORT] ?: 8000,
+                if (p[PROXY_TYPE] == PROXY_TYPE_SOCKS) DataStoreManager.ProxyType.PROXY_TYPE_SOCKS
+                else DataStoreManager.ProxyType.PROXY_TYPE_HTTP,
+            ) else null,
+            saveRecentSong = (p[SAVE_RECENT_SONG] ?: TRUE) == TRUE,
+            recentMediaId = p[RECENT_SONG_MEDIA_ID_KEY] ?: "",
+            recentPosition = (p[RECENT_SONG_POSITION_KEY] ?: "0").toLongOrNull() ?: 0,
+            playlistName = p[FROM_SAVED_PLAYLIST] ?: "",
+            endlessQueue = (p[ENDLESS_QUEUE] ?: FALSE) == TRUE,
+            killServiceOnExit = (p[KILL_SERVICE_ON_EXIT] ?: TRUE) == TRUE,
+            keepServiceAlive = (p[KEEP_SERVICE_ALIVE] ?: FALSE) == TRUE,
+            autoCheckForUpdates = (p[AUTO_CHECK_FOR_UPDATES] ?: TRUE) == TRUE,
+            combineLiked = (p[COMBINE_LOCAL_AND_YOUTUBE_LIKED] ?: FALSE) == TRUE,
+        )
+    }
+
     override val appVersion: Flow<String> =
         settingsDataStore.data.map { preferences ->
             preferences[APP_VERSION] ?: ""
@@ -841,27 +868,6 @@ internal class DataStoreManagerImpl(
         }
     }
 
-    override fun getJVMProxy(): ProxyConfiguration? =
-        runBlocking {
-            try {
-                if (usingProxy.first() == TRUE) {
-                    val proxyType = proxyType.first()
-                    val proxyHost = proxyHost.first()
-                    val proxyPort = proxyPort.first()
-                    return@runBlocking ProxyConfiguration(
-                        proxyHost,
-                        proxyPort,
-                        proxyType,
-                    )
-                } else {
-                    return@runBlocking null
-                }
-            } catch (e: Exception) {
-                com.sonique.logger.Logger.e("DataStoreManagerImpl", "Operation failed", e)
-                return@runBlocking null
-            }
-        }
-
     override val endlessQueue =
         settingsDataStore.data.map { preferences ->
             preferences[ENDLESS_QUEUE] ?: FALSE
@@ -994,8 +1000,8 @@ internal class DataStoreManagerImpl(
             preferences[PLAYBACK_SPEED] ?: 1.0f
         }
 
-    override fun setPlaybackSpeed(speed: Float) {
-        runBlocking {
+    override suspend fun setPlaybackSpeed(speed: Float) {
+        withContext(Dispatchers.IO) {
             settingsDataStore.edit { settings ->
                 settings[PLAYBACK_SPEED] = speed
             }
@@ -1007,8 +1013,8 @@ internal class DataStoreManagerImpl(
             preferences[PITCH] ?: 0
         }
 
-    override fun setPitch(pitch: Int) {
-        runBlocking {
+    override suspend fun setPitch(pitch: Int) {
+        withContext(Dispatchers.IO) {
             settingsDataStore.edit { settings ->
                 settings[PITCH] = pitch
             }

@@ -5,6 +5,7 @@ import com.sonique.domain.data.player.ReverbPreset
 import kotlinx.coroutines.flow.Flow
 
 interface DataStoreManager {
+    val playbackSettings: Flow<PlaybackSettings>
     val appVersion: Flow<String>
 
     suspend fun setAppVersion(version: String)
@@ -219,7 +220,6 @@ interface DataStoreManager {
 
     suspend fun setProxyPort(proxyPort: Int)
 
-    fun getJVMProxy(): ProxyConfiguration?
 
     val endlessQueue: Flow<String>
 
@@ -250,11 +250,11 @@ interface DataStoreManager {
 
     val playbackSpeed: Flow<Float>
 
-    fun setPlaybackSpeed(speed: Float)
+    suspend fun setPlaybackSpeed(speed: Float)
 
     val pitch: Flow<Int>
 
-    fun setPitch(pitch: Int)
+    suspend fun setPitch(pitch: Int)
 
     val dataSyncId: Flow<String>
 

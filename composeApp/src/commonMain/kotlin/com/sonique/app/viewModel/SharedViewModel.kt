@@ -97,7 +97,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import sonique.composeapp.generated.resources.Res
 import sonique.composeapp.generated.resources.added_to_queue
@@ -1620,7 +1619,7 @@ class SharedViewModel(
         _reloadDestination.value = null
     }
 
-    fun shouldCheckForUpdate(): Boolean = runBlocking { dataStoreManager.autoCheckForUpdates.first() == TRUE }
+    fun shouldCheckForUpdate(): Boolean = getKoin().get<com.sonique.domain.manager.PlaybackSettingsStore>().current?.autoCheckForUpdates == true
 
     fun runWorker() {
         Logger.w("Check Worker", "Worker")
@@ -1697,7 +1696,7 @@ class SharedViewModel(
         }
     }
 
-    fun shouldStopMusicService(): Boolean = runBlocking { dataStoreManager.killServiceOnExit.first() == TRUE }
+    fun shouldStopMusicService(): Boolean = getKoin().get<com.sonique.domain.manager.PlaybackSettingsStore>().current?.killServiceOnExit == true
 
     val isLoggedIn: StateFlow<Boolean> = dataStoreManager.cookie
         .map { it.isNotBlank() }
@@ -1707,7 +1706,7 @@ class SharedViewModel(
             initialValue = false
         )
 
-    fun isCombineFavoriteAndYTLiked(): Boolean = runBlocking { dataStoreManager.combineLocalAndYouTubeLiked.first() == TRUE }
+    fun isCombineFavoriteAndYTLiked(): Boolean = getKoin().get<com.sonique.domain.manager.PlaybackSettingsStore>().current?.combineLiked == true
 
     fun getLyricsOffsetMs(): Flow<Int> = dataStoreManager.lyricsOffsetMs
 

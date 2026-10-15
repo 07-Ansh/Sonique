@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Context.BIND_AUTO_CREATE
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Looper
 import android.os.IBinder
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -50,6 +51,7 @@ import com.sonique.common.Config.PLAYER_CACHE
 import com.sonique.common.Config.SERVICE_SCOPE
 import com.sonique.common.MERGING_DATA_TYPE
 import com.sonique.domain.extension.now
+import com.sonique.domain.manager.PlaybackSettingsStore
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.mediaservice.handler.DownloadHandler
 import com.sonique.domain.mediaservice.handler.MediaPlayerHandler
@@ -107,13 +109,24 @@ private val mediaServiceModule =
         ) {
             provideDatabaseProvider(androidContext())
         }
-        // Player Cache
-        single<SimpleCache>(qualifier = named(PLAYER_CACHE), createdAtStart = true) {
-            provideSimpleCache(
-                context = androidContext(),
-                cacheName = "exoplayer",
-                cacheSize = runBlocking { get<DataStoreManager>().maxSongCacheSize.first() },
-                databaseProvider = get<DatabaseProvider>(),
+        // Settings-dependent resources are initialized only when a loader needs them.
+        single {
+            val context = androidContext()
+            val settings = get<PlaybackSettingsStore>()
+            val database = get<DatabaseProvider>()
+            val downloadCache = get<SimpleCache>(named(DOWNLOAD_CACHE))
+            val streams = get<StreamRepository>()
+            val scope = get<CoroutineScope>(named(SERVICE_SCOPE))
+            val preferences = get<DataStoreManager>()
+            PlaybackResourceProvider(settings,
+                createCache = { provideSimpleCache(context, "exoplayer", it.cacheSizeMb, database) },
+                createResources = { snapshot, cache ->
+                    val proxy = snapshot.proxy?.let {
+                        Proxy(if (it.type == DataStoreManager.ProxyType.PROXY_TYPE_HTTP) Proxy.Type.HTTP else Proxy.Type.SOCKS,
+                            java.net.InetSocketAddress(it.host, it.port))
+                    }
+                    PlaybackResources(cache, provideMergingMediaSource(context, downloadCache, cache, streams, scope, preferences, proxy), proxy)
+                },
             )
         }
         // Download Cache
@@ -138,7 +151,7 @@ private val mediaServiceModule =
         single<DownloadHandler>(createdAtStart = true) {
             DownloadUtils(
                 context = androidContext(),
-                playerCache = get(named(PLAYER_CACHE)),
+                resources = get(),
                 downloadCache = get(named(DOWNLOAD_CACHE)),
                 dataStoreManager = get(),
                 databaseProvider = get(),
@@ -150,17 +163,6 @@ private val mediaServiceModule =
         // AudioAttributes
         single<AudioAttributes>(createdAtStart = true) {
             provideAudioAttributes()
-        }
-
-        single<MergingMediaSourceFactory>(createdAtStart = true) {
-            provideMergingMediaSource(
-                androidContext(),
-                get(named(DOWNLOAD_CACHE)),
-                get(named(PLAYER_CACHE)),
-                get(),
-                get(named(SERVICE_SCOPE)),
-                get(),
-            )
         }
 
         single<DefaultRenderersFactory>(createdAtStart = true) {
@@ -181,7 +183,8 @@ private val mediaServiceModule =
                 context = androidContext(),
                 coroutineScope = get(named(SERVICE_SCOPE)),
                 dataStoreManager = get(),
-                mediaSourceFactory = get(),
+                resources = get(),
+                settings = get(),
                 audioAttributes = get(),
                 streamRepository = get(),
             )
@@ -204,7 +207,7 @@ private val mediaServiceModule =
 
         single<CacheRepository>(createdAtStart = true) {
             CacheRepositoryImpl(
-                playerCache = get(named(PLAYER_CACHE)),
+                resources = get(),
                 downloadCache = get(named(DOWNLOAD_CACHE)),
                 canvasCache = get(named(CANVAS_CACHE)),
             )
@@ -266,6 +269,7 @@ private fun provideResolvingDataSourceFactory(
         }
         var dataSpecReturn: DataSpec = dataSpec
         var resolved = false
+        check(Looper.myLooper() != Looper.getMainLooper()) { "Stream resolution requires a Media3 worker" }
         runBlocking(Dispatchers.IO) {
             if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
                 val id = mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
@@ -353,6 +357,7 @@ private fun provideMediaSourceFactory(
     streamRepository: StreamRepository,
     dataStoreManager: DataStoreManager,
     coroutineScope: CoroutineScope,
+    proxy: Proxy?,
 ): DefaultMediaSourceFactory =
     DefaultMediaSourceFactory(
         provideResolvingDataSourceFactory(
@@ -360,15 +365,7 @@ private fun provideMediaSourceFactory(
                 downloadCache,
                 playerCache,
                 context,
-                dataStoreManager.getJVMProxy()?.let {
-                    Proxy(
-                        when (it.type) {
-                            DataStoreManager.ProxyType.PROXY_TYPE_HTTP -> Proxy.Type.HTTP
-                            DataStoreManager.ProxyType.PROXY_TYPE_SOCKS -> Proxy.Type.SOCKS
-                        },
-                        java.net.InetSocketAddress(it.host, it.port),
-                    )
-                },
+                proxy,
             ),
             downloadCache,
             playerCache,
@@ -387,6 +384,7 @@ private fun provideMergingMediaSource(
     streamRepository: StreamRepository,
     coroutineScope: CoroutineScope,
     dataStoreManager: DataStoreManager,
+    proxy: Proxy?,
 ): MergingMediaSourceFactory =
     MergingMediaSourceFactory(
         provideMediaSourceFactory(
@@ -396,6 +394,7 @@ private fun provideMergingMediaSource(
             streamRepository,
             dataStoreManager,
             coroutineScope,
+            proxy,
         ),
         dataStoreManager,
     )

@@ -7,7 +7,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -18,13 +17,10 @@ import androidx.core.content.getSystemService
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
-import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.SessionToken
 import androidx.media3.ui.DefaultMediaDescriptionAdapter
 import androidx.media3.ui.PlayerNotificationManager
-import com.google.common.util.concurrent.MoreExecutors
 import com.sonique.common.MEDIA_NOTIFICATION
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.mediaservice.handler.MediaPlayerHandler
@@ -62,6 +58,7 @@ internal class SimpleMediaService :
     private val simpleMediaServiceHandler: MediaPlayerHandler by inject<MediaPlayerHandler>()
     private val settings by inject<com.sonique.domain.manager.PlaybackSettingsStore>()
     private var keepAliveJob: kotlinx.coroutines.Job? = null
+    private var foregroundRefreshJob: kotlinx.coroutines.Job? = null
 
     private val binder = MusicBinder()
 
@@ -124,10 +121,8 @@ internal class SimpleMediaService :
             )
         }
 
-        val sessionToken = SessionToken(this, ComponentName(this, SimpleMediaService::class.java))
-        val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
-        controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())
-
+        // The service owns the session directly. Binding an unused controller to ourselves
+        // keeps the service alive after the activity and all external controllers disconnect.
         keepAliveJob = coroutineScope.launch {
             val keepAlive = try { settings.awaitLoaded().keepServiceAlive } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -166,7 +161,8 @@ internal class SimpleMediaService :
                                         startForeground(notificationId, notification)
                                     }
                                 }
-                                coroutineScope.launch {
+                                foregroundRefreshJob?.cancel()
+                                foregroundRefreshJob = coroutineScope.launch {
                                     while (coroutineScope.isActive) {
                                         startFg()
                                         delay(30.seconds)
@@ -213,6 +209,9 @@ internal class SimpleMediaService :
     fun release() {
         Logger.w("Service", "Starting release process")
         keepAliveJob?.cancel()
+        foregroundRefreshJob?.cancel()
+        if (::playerNotificationManager.isInitialized) playerNotificationManager.setPlayer(null)
+        if (mediaSession == null) return
             try {
                 mediaSession?.run {
                     this.player.pause()
@@ -232,9 +231,9 @@ internal class SimpleMediaService :
         keepAliveJob?.cancel()
         super.onDestroy()
         Logger.w("Service", "Simple Media Service Destroyed")
-        if (simpleMediaServiceHandler.shouldReleaseOnTaskRemoved()) {
-            release()
-        }
+        // The exit preference decides whether to stop on task removal. Once Android destroys
+        // this instance, its session/listeners must always be released before a new one attaches.
+        release()
     }
 
     override fun onTrimMemory(level: Int) {

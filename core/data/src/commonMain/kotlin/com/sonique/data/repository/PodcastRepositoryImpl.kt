@@ -180,7 +180,7 @@ internal class PodcastRepositoryImpl(
                             emit(Resource.Error<PodcastBrowse>("Error"))
                         }
                     }.onFailure { error ->
-                        Logger.w("Podcast", "Error: ${error.message}")
+                        Logger.w("Podcast", "Error: ${error::class.simpleName}")
                         emit(Resource.Error<PodcastBrowse>(error.message.toString()))
                     }
             }

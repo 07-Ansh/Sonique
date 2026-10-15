@@ -156,7 +156,7 @@ fun MiniPlayer(
                 val thumbnail = imageBitmap.toResizedBitmap(5, 5)
                 thumbnail.readPixels(buffer)
             } catch (e: Exception) {
-                Logger.e(TAG, "Error getting pixels from layer: ${e.message}")
+                Logger.e(TAG, "Error getting pixels from layer: ${e::class.simpleName}")
             }
             val averageLuminance =
                 (0 until 25).sumOf { index ->

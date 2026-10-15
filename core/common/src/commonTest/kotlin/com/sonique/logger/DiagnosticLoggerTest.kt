@@ -38,4 +38,23 @@ class DiagnosticLoggerTest {
             .log(LogLevel.DEBUG, "Playback", "Preparing audio")
         assertEquals(listOf("Preparing audio"), output)
     }
+
+    @Test fun exceptionsAndTheirCausesNeverExposeDetails() {
+        for (debug in listOf(false, true)) {
+            val output = mutableListOf<String>()
+            val error = IllegalStateException("unlabelled-synthetic-value", RuntimeException("another-private-value"))
+            DiagnosticLogger(debug) { _, _, message -> output += message }
+                .log(LogLevel.ERROR, "Authentication", "Authentication failed", error)
+            assertEquals(listOf("Authentication failed [IllegalStateException]"), output)
+        }
+    }
+
+    @Test fun webSocketUrlsAndJsonPayloadsAreSanitized() {
+        assertEquals("Connecting wss://example.com/[path omitted]", DiagnosticLogger.sanitize("Connecting wss://example.com/private?room=synthetic-value"))
+        assertEquals("[sensitive diagnostic omitted]", DiagnosticLogger.sanitize("Payload {\"value\":\"synthetic-value\"}"))
+    }
+
+    @Test fun unavailableSinkCannotBreakPlayback() {
+        DiagnosticLogger(true) { _, _, _ -> error("sink failed") }.log(LogLevel.ERROR, "Playback", "Preparation failed")
+    }
 }

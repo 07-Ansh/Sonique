@@ -137,7 +137,7 @@ class AlbumViewModel(
                                     )
                                 }
                             } else {
-                                log("Error: ${res.message}", LogLevel.ERROR)
+                                log("Error: ${res::class.simpleName}", LogLevel.ERROR)
                                 makeToast(getString(Res.string.error) + ": ${res.message}")
                                 _uiState.update {
                                     it.copy(

@@ -81,7 +81,7 @@ internal class StreamRepositoryImpl(
                         )
                         Logger.w("UpdateFormat", "Updated format for $videoId")
                     }.onFailure { throwable ->
-                        Logger.e("UpdateFormat", "Error: ${throwable.message}")
+                        Logger.e("UpdateFormat", "Error: ${throwable::class.simpleName}")
                     }
             }
         }
@@ -297,14 +297,14 @@ internal class StreamRepositoryImpl(
                                             )
                                         }
                                     }.onFailure {
-                                        Logger.e("Stream", "Tidal metadata error: ${it.message}", it)
+                                        Logger.e("Stream", "Tidal metadata error: ${it::class.simpleName}", it)
                                     }
                             }
                         }
                     }
                 }.onFailure {
                     com.sonique.logger.Logger.e("StreamRepositoryImpl", "Operation failed", it)
-                    Logger.e("Stream", "Error: ${it.message}")
+                    Logger.e("Stream", "Error: ${it::class.simpleName}")
                     emit(null)
                 }
         }.flowOn(Dispatchers.IO)
@@ -322,7 +322,7 @@ internal class StreamRepositoryImpl(
                 .onSuccess { response ->
                     emit(response)
                 }.onFailure {
-                    Logger.e("InitPlayback", "Error: ${it.message}")
+                    Logger.e("InitPlayback", "Error: ${it::class.simpleName}")
                     emit(Pair(0, 0f))
                 }
         }.flowOn(Dispatchers.IO)
@@ -387,7 +387,7 @@ internal class StreamRepositoryImpl(
                 .onSuccess {
                     emit(Resource.Success(it.toTrack()))
                 }.onFailure {
-                    Logger.e("getFullMetadata", "Error: ${it.message}")
+                    Logger.e("getFullMetadata", "Error: ${it::class.simpleName}")
                     emit(Resource.Error(it.message ?: "Unknown error"))
                 }
         }.flowOn(Dispatchers.IO)

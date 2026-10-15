@@ -258,7 +258,7 @@ fun HomeScreen(
                     paletteState.generate(bitmap)
                 }
             } catch (e: Exception) {
-                Logger.e("HomeScreen", "Failed to extract dominant color: ${e.message}")
+                Logger.e("HomeScreen", "Failed to extract dominant color: ${e::class.simpleName}")
             }
         }
     }

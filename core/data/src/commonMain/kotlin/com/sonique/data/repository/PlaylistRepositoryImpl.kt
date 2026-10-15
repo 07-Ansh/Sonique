@@ -296,7 +296,7 @@ internal class PlaylistRepositoryImpl(
                             emit(Resource.Error("Continue param is null"))
                         }
                     }.onFailure { e ->
-                        Logger.e("Playlist Data", e.message ?: "Error")
+                        Logger.e("Playlist Data", "Operation failed", e)
                         emit(Resource.Error(e.message.toString()))
                     }
             }
@@ -408,7 +408,7 @@ internal class PlaylistRepositoryImpl(
                                         values.getPlaylistContinuation()
                                     count++
                                 }.onFailure {
-                                    Logger.e("getPlaylistData", "Error: ${it.message}")
+                                    Logger.e("getPlaylistData", "Error: ${it::class.simpleName}")
                                     continueParam = null
                                     count++
                                 }
@@ -428,7 +428,7 @@ internal class PlaylistRepositoryImpl(
                             )
                         } ?: emit(Resource.Error<PlaylistBrowse>("Error"))
                     }.onFailure { e ->
-                        Logger.e("getPlaylistData", e.message ?: "Error")
+                        Logger.e("getPlaylistData", "Operation failed", e)
                         emit(Resource.Error<PlaylistBrowse>(e.message.toString()))
                     }
             }
@@ -543,7 +543,7 @@ internal class PlaylistRepositoryImpl(
                             )
                         }
                     }.onFailure { e ->
-                        Logger.e("getPlaylistData", e.message ?: "Error")
+                        Logger.e("getPlaylistData", "Operation failed", e)
                         emit(
                             Resource.Error<
                                 Pair<PlaylistBrowse, String?>,
@@ -608,7 +608,7 @@ internal class PlaylistRepositoryImpl(
                                 )
                             }.onFailure { exception ->
                                 com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", exception)
-                                Logger.e("Library", "Error: ${exception.message}")
+                                Logger.e("Library", "Error: ${exception::class.simpleName}")
                                 continuation = null
                             }
                     }
@@ -629,7 +629,7 @@ internal class PlaylistRepositoryImpl(
                         emit(null)
                     }
                 }.onFailure { e ->
-                    Logger.e("Library", "Error: ${e.message}")
+                    Logger.e("Library", "Error: ${e::class.simpleName}")
                     com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", e)
                     val account = localDataSource.getUsedGoogleAccount()
                     val isNeeded = dataStoreManager.keepYouTubePlaylistOffline.first() == DataStoreManager.TRUE
@@ -720,7 +720,7 @@ internal class PlaylistRepositoryImpl(
                                     )
                                 }.onFailure { exception ->
                                     com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", exception)
-                                    Logger.e("Mixed For You", "Error: ${exception.message}")
+                                    Logger.e("Mixed For You", "Error: ${exception::class.simpleName}")
                                     continuation = null
                                 }
                         }
@@ -730,11 +730,11 @@ internal class PlaylistRepositoryImpl(
                             emit(null)
                         }
                     }.onFailure { e ->
-                        Logger.e("Mixed For You", "Parse error: ${e.message}")
+                        Logger.e("Mixed For You", "Parse error: ${e::class.simpleName}")
                         emit(null)
                     }
                 }.onFailure { e ->
-                    Logger.e("Mixed For You", "Error: ${e.message}")
+                    Logger.e("Mixed For You", "Error: ${e::class.simpleName}")
                     emit(null)
                 }
         }.flowOn(Dispatchers.IO)
@@ -788,7 +788,7 @@ internal class PlaylistRepositoryImpl(
                                     listItem.addAll(parseNextLibraryPlaylist(nextData.first))
                                 }.onFailure { exception ->
                                     com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", exception)
-                                    Logger.e("LibraryAlbums", "Error: ${exception.message}")
+                                    Logger.e("LibraryAlbums", "Error: ${exception::class.simpleName}")
                                     continuation = null
                                 }
                         }
@@ -798,11 +798,11 @@ internal class PlaylistRepositoryImpl(
                             emit(null)
                         }
                     }.onFailure { e ->
-                        Logger.e("LibraryAlbums", "Parse error: ${e.message}")
+                        Logger.e("LibraryAlbums", "Parse error: ${e::class.simpleName}")
                         emit(null)
                     }
                 }.onFailure { e ->
-                    Logger.e("LibraryAlbums", "Error: ${e.message}")
+                    Logger.e("LibraryAlbums", "Error: ${e::class.simpleName}")
                     com.sonique.logger.Logger.e("PlaylistRepositoryImpl", "Operation failed", e)
                     emit(null)
                 }

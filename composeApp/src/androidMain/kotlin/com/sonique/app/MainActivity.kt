@@ -334,7 +334,7 @@ class MainActivity : AppCompatActivity() {
                             downloading = false
                         }
                     } catch (e: Exception) {
-                        Logger.e("Update", "Polling error: ${e.message}")
+                        Logger.e("Update", "Polling error: ${e::class.simpleName}")
                     }
                     kotlinx.coroutines.delay(500)
                 }
@@ -369,7 +369,7 @@ class MainActivity : AppCompatActivity() {
                 registerReceiver(onComplete, android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE))
             }
         } catch (e: Exception) {
-            Logger.e("Update", "Download process error: ${e.message}")
+            Logger.e("Update", "Download process error: ${e::class.simpleName}")
         }
     }
 
@@ -417,7 +417,7 @@ class MainActivity : AppCompatActivity() {
             installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(installIntent)
         } catch (e: Exception) {
-            Logger.e("Update", "Install failed: ${e.message}")
+            Logger.e("Update", "Install failed: ${e::class.simpleName}")
             com.sonique.logger.Logger.e("MainActivity", "Operation failed", e)
         }
     }

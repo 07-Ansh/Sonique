@@ -67,7 +67,7 @@ actual class Extractor {
                 return pipeResult
             }
         } catch (e: Throwable) {
-            Logger.w(TAG, "PipePipe extractor failed for $videoId: ${e.message}, falling back to BravePipe")
+            Logger.w(TAG, "PipePipe extractor failed for $videoId: ${e::class.simpleName}, falling back to BravePipe")
         }
 
         return runCatching {
@@ -82,7 +82,7 @@ actual class Extractor {
                     Logger.d(TAG, "extract source=BravePipe itags=${it.map { pair -> pair.first }} for $videoId")
                 }
         }.onFailure {
-            Logger.w(TAG, "BravePipe extractor failed for $videoId: ${it.message}")
+            Logger.w(TAG, "BravePipe extractor failed for $videoId: ${it::class.simpleName}")
         }.getOrElse { emptyList() }
     }
 

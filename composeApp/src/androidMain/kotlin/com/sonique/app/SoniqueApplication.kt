@@ -58,7 +58,7 @@ class SoniqueApplication :
                     .build()
             WorkManager.initialize(this, workConfig)
         } catch (e: Exception) {
-            Logger.e("SoniqueApplication", "WorkManager initialization skipped or already completed: ${e.message}")
+            Logger.e("SoniqueApplication", "WorkManager initialization skipped or already completed: ${e::class.simpleName}")
         }
 
         try {
@@ -75,7 +75,7 @@ class SoniqueApplication :
                 .restartActivity(MainActivity::class.java)  
                 .apply()
         } catch (e: Exception) {
-            Logger.e("SoniqueApplication", "CaocConfig error: ${e.message}")
+            Logger.e("SoniqueApplication", "CaocConfig error: ${e::class.simpleName}")
         }
 
         try {
@@ -85,7 +85,7 @@ class SoniqueApplication :
             val expectSize = 100 * 1024 * 1024
             field.set(null, expectSize)
         } catch (e: Exception) {
-            Logger.e("SoniqueApplication", "CursorWindow reflection not supported on this Android version: ${e.message}")
+            Logger.e("SoniqueApplication", "CursorWindow reflection not supported on this Android version: ${e::class.simpleName}")
         }
 
         AppContext.apply {

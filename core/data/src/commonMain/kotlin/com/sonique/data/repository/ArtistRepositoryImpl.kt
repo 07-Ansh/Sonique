@@ -77,7 +77,7 @@ internal class ArtistRepositoryImpl(
                     .onSuccess { result ->
                         emit(Resource.Success<ArtistBrowse>(parseArtistData(result)))
                     }.onFailure { e ->
-                        Logger.d("Artist", "Error: ${e.message}")
+                        Logger.d("Artist", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<ArtistBrowse>(e.message.toString()))
                     }
             }
@@ -92,7 +92,7 @@ internal class ArtistRepositoryImpl(
                         val count = parseAndSyncResponse(data)
                         Logger.i("SyncArtists", "Found $count artists from Liked Artists")
                     }.onFailure { e ->
-                        Logger.e("SyncArtists", "Error fetching Liked Artists: ${e.message}")
+                        Logger.e("SyncArtists", "Error fetching Liked Artists: ${e::class.simpleName}")
                     }
                 }
                 
@@ -102,7 +102,7 @@ internal class ArtistRepositoryImpl(
                         val count = parseAndSyncResponse(data)
                         Logger.i("SyncArtists", "Found $count artists from Subscriptions")
                     }.onFailure { e ->
-                        Logger.e("SyncArtists", "Error fetching Subscriptions: ${e.message}")
+                        Logger.e("SyncArtists", "Error fetching Subscriptions: ${e::class.simpleName}")
                     }
                 }
             }

@@ -258,7 +258,7 @@ internal class SongRepositoryImpl(
                                 ),
                             )
                         }.onFailure {
-                            Logger.e(TAG, "getContinueTrack -> Error: ${it.message}")
+                            Logger.e(TAG, "getContinueTrack -> Error: ${it::class.simpleName}")
                             emit(Pair(null, null))
                         }
                 }
@@ -463,7 +463,7 @@ internal class SongRepositoryImpl(
 
             Logger.d(TAG, "No verified audio match found for video $cleanVideoId ('$title'). Preserving original video thumbnail.")
         } catch (e: Exception) {
-            Logger.e(TAG, "Failed to resolve audio artwork for $videoId: ${e.message}")
+            Logger.e(TAG, "Failed to resolve audio artwork for $videoId: ${e::class.simpleName}")
         }
         null
     }

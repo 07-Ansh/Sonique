@@ -464,7 +464,7 @@ internal class LocalPlaylistRepositoryImpl(
                             emit(true)
                         }
                     }.onFailure { e ->
-                        Logger.e(TAG, "updateListTrackSynced: onFailure ${e.message}")
+                        Logger.e(TAG, "updateListTrackSynced: onFailure ${e::class.simpleName}")
                         com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", e)
                         emit(false)
                     }
@@ -718,7 +718,7 @@ internal class LocalPlaylistRepositoryImpl(
                                         values.getPlaylistContinuation()
                                     count++
                                 }.onFailure {
-                                    Logger.e("Continue", "Error: ${it.message}")
+                                    Logger.e("Continue", "Error: ${it::class.simpleName}")
                                     continueParam = null
                                     count++
                                 }

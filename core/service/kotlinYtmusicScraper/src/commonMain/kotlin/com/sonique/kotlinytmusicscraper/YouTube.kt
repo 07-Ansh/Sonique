@@ -1386,7 +1386,6 @@ class YouTube {
                 val poToken = poTokenObject.first
 
                 val playerResponse = ytMusic.noLogInPlayer(videoId, tempCookie, visitorData, poToken ?: "").body<PlayerResponse>()
-                Logger.d(TAG, "Player Response $playerResponse")
                 Logger.d(TAG, "Thumbnails " + playerResponse.videoDetails?.thumbnail)
                 Logger.d(TAG, "Player Response status: ${playerResponse.playabilityStatus.status}")
                 val firstThumb =
@@ -1568,7 +1567,6 @@ class YouTube {
                         WEB_REMIX,
                         continuation,
                     )
-            Logger.d(TAG, "Next Playlists ${res.bodyAsText()}")
             val response = res.body<BrowseResponse>()
             Pair(
                 response
@@ -1793,7 +1791,6 @@ class YouTube {
             ytMusic
                 .accountMenu(customCookie, WEB_REMIX)
                 .apply {
-                    Logger.d(TAG, this.bodyAsText())
                 }.body<AccountMenuResponse>()
                 .actions[0]
                 .openPopupAction.popup.multiPageMenuRenderer.header
@@ -1809,7 +1806,6 @@ class YouTube {
                     .bodyAsText()
                     .removePrefix(")]}'\n")
             val accountSwitcherEndpointResponse = ytMusic.normalJson.decodeFromString<AccountSwitcherEndpointResponse>(res)
-            Logger.d(TAG, "Account List Response: $accountSwitcherEndpointResponse")
             accountSwitcherEndpointResponse.toListAccountInfo()
         }
 
@@ -2106,7 +2102,6 @@ class YouTube {
             val response = ytMusic.getTidalOAuthToken().body<com.sonique.kotlinytmusicscraper.models.response.TidalOAuthResponse>()
             tidalAccessToken = response.accessToken
             tidalTokenExpiresAt = now + (response.expiresIn * 1000L) - 60_000L
-            Logger.d("Stream", "Tidal OAuth token refreshed, expires in ${response.expiresIn}s")
             response.accessToken
         }
 

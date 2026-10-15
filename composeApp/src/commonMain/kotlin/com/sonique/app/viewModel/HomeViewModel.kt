@@ -252,7 +252,7 @@ class HomeViewModel(
                                     _speedDialData.value = null
                                     showSnackBarErrorState.emit(home.message ?: "Unknown error")
                                 }
-                                Logger.w("HomeViewModel", "getHomeItemList Error: ${home.message}")
+                                Logger.w("HomeViewModel", "getHomeItemList Error: ${home::class.simpleName}")
                             }
                         }
                         if (_continuation.value.isNullOrEmpty()) {
@@ -299,7 +299,7 @@ class HomeViewModel(
 
                         is Resource.Error -> {
                             _continuation.value = null
-                            Logger.w(tag, "getContinueHomeItem: ${home.message}")
+                            Logger.w(tag, "getContinueHomeItem: ${home::class.simpleName}")
                             showSnackBarErrorState.emit(home.message ?: "Unknown error")
                             _homeListState.value = ListState.PAGINATION_EXHAUST
                         }

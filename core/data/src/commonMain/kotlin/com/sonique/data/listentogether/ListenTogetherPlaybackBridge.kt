@@ -195,7 +195,7 @@ class ListenTogetherPlaybackBridge(
                     }
                     applyTransport(playing, position)
                 } catch (e: Exception) {
-                    Logger.e(TAG, "Failed to apply remote state: ${e.message}")
+                    Logger.e(TAG, "Failed to apply remote state: ${e::class.simpleName}")
                 } finally {
                     applyingRemote = false
                 }

@@ -1022,7 +1022,7 @@ class SettingsViewModel(
             }
         } catch (e: Exception) {
             com.sonique.logger.Logger.e("SettingsViewModel", "Operation failed", e)
-            Logger.e("getAllGoogleAccount", "addAccount: ${e.message}")
+            Logger.e("getAllGoogleAccount", "addAccount: ${e::class.simpleName}")
             dataStoreManager.setCookie(currentCookie, currentPageId)
             dataStoreManager.setLoggedIn(currentLoggedIn)
             return false

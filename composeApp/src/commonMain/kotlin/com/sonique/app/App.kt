@@ -160,7 +160,7 @@ fun App(
                 }
             }
         } catch (e: Exception) {
-            com.sonique.logger.Logger.e("AppNavigation", "Navigation error handled: ${e.message}")
+            com.sonique.logger.Logger.e("AppNavigation", "Navigation error handled: ${e::class.simpleName}")
         }
     }
 

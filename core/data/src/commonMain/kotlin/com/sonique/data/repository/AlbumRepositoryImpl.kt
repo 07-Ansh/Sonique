@@ -110,7 +110,7 @@ internal class AlbumRepositoryImpl(
                     .onSuccess { result ->
                         emit(Resource.Success(parseAlbumData(result)))
                     }.onFailure { e ->
-                        Logger.d(TAG, "getAlbumData -> error: ${e.message}")
+                        Logger.d(TAG, "getAlbumData -> error: ${e::class.simpleName}")
                         emit(Resource.Error(e.message.toString()))
                     }
             }

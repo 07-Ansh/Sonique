@@ -189,7 +189,6 @@ class AiLyricsTranslator {
                                 header(key, value.jsonPrimitive.content)
                             }
                         } catch (e: Exception) {
-                            Logger.w(TAG, "Failed to parse custom headers as JSON: ${e.message}")
                         }
                     }
 
@@ -305,7 +304,6 @@ class AiLyricsTranslator {
                                 header(key, value.jsonPrimitive.content)
                             }
                         } catch (e: Exception) {
-                            Logger.w(TAG, "Failed to parse custom headers: ${e.message}")
                         }
                     }
 

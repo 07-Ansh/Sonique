@@ -476,7 +476,7 @@ class ListenTogetherSession(
                 // `rate_limited` is about one message, not the session, and showing it would put an
                 // alarming banner up for something the user cannot act on.
                 if (p.code != "rate_limited") {
-                    Logger.w(TAG, "Server error ${p.code}: ${p.message}")
+                    Logger.w(TAG, "Server error ${p.code}: ${p::class.simpleName}")
                     // An error while waiting to be let in ends that wait — most often a bad code.
                     _state.update {
                         it.copy(pendingJoinCode = null, error = p.message.ifBlank { p.code })

@@ -56,7 +56,7 @@ internal class HomeRepositoryImpl(
                     null
                 }
             }.onFailure {
-                Logger.e(TAG, "Failed to deserialize cached home data: ${it.message}")
+                Logger.e(TAG, "Failed to deserialize cached home data: ${it::class.simpleName}")
             }.getOrNull()
         }
 
@@ -175,7 +175,7 @@ internal class HomeRepositoryImpl(
                                 val jsonString = json.encodeToString(cachedData)
                                 dataStoreManager.putString(CACHE_HOME_DATA_KEY, jsonString)
                             }.onFailure {
-                                Logger.e(TAG, "Failed to persist home cache: ${it.message}")
+                                Logger.e(TAG, "Failed to persist home cache: ${it::class.simpleName}")
                             }
                         }
                         emit(Resource.Success(continueParam to list.toList()))
@@ -183,7 +183,7 @@ internal class HomeRepositoryImpl(
                         if (!cacheLoaded) {
                             emit(Resource.Error<Pair<String?, List<HomeItem>>>(error.message.toString()))
                         } else {
-                            Logger.w(TAG, "Network refresh failed, keeping cached items: ${error.message}")
+                            Logger.w(TAG, "Network refresh failed, keeping cached items: ${error::class.simpleName}")
                         }
                     }
             }

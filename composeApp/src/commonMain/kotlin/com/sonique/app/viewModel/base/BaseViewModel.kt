@@ -167,7 +167,7 @@ abstract class BaseViewModel :
                             }
                         }
                         is Resource.Error -> {
-                            Logger.e(tag, "playRadio error: ${res.message}")
+                            Logger.e(tag, "playRadio error: ${res::class.simpleName}")
                             makeToast(res.message)
                         }
                     }
@@ -202,7 +202,7 @@ abstract class BaseViewModel :
                         index = 0,
                     )
                 } else if (res is Resource.Error) {
-                    Logger.e(tag, "playFromEndpoint error: ${res.message}")
+                    Logger.e(tag, "playFromEndpoint error: ${res::class.simpleName}")
                     makeToast(res.message)
                 }
             }

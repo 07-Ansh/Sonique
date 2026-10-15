@@ -67,7 +67,7 @@ internal class SearchRepositoryImpl(
                                     count++
                                     countinueParam = values.continuation
                                 }.onFailure {
-                                    Logger.e("Continue", "Error: ${it.message}")
+                                    Logger.e("Continue", "Error: ${it::class.simpleName}")
                                     countinueParam = null
                                     count++
                                 }
@@ -75,7 +75,7 @@ internal class SearchRepositoryImpl(
 
                         emit(Resource.Success<ArrayList<SongsResult>>(listSongs))
                     }.onFailure { e ->
-                        Logger.d("Search", "Error: ${e.message}")
+                        Logger.d("Search", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<ArrayList<SongsResult>>(e.message.toString()))
                     }
             }
@@ -103,7 +103,7 @@ internal class SearchRepositoryImpl(
                                     count++
                                     countinueParam = values.continuation
                                 }.onFailure {
-                                    Logger.e("Continue", "Error: ${it.message}")
+                                    Logger.e("Continue", "Error: ${it::class.simpleName}")
                                     countinueParam = null
                                     count++
                                 }
@@ -111,7 +111,7 @@ internal class SearchRepositoryImpl(
 
                         emit(Resource.Success<ArrayList<VideosResult>>(listSongs))
                     }.onFailure { e ->
-                        Logger.d("Search", "Error: ${e.message}")
+                        Logger.d("Search", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<ArrayList<VideosResult>>(e.message.toString()))
                     }
             }
@@ -141,14 +141,14 @@ internal class SearchRepositoryImpl(
                                     count++
                                     countinueParam = values.continuation
                                 }.onFailure {
-                                    Logger.e("Continue", "Error: ${it.message}")
+                                    Logger.e("Continue", "Error: ${it::class.simpleName}")
                                     countinueParam = null
                                     count++
                                 }
                         }
                         emit(Resource.Success<ArrayList<PlaylistsResult>>(listPlaylist))
                     }.onFailure { e ->
-                        Logger.d("Search", "Error: ${e.message}")
+                        Logger.d("Search", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<ArrayList<PlaylistsResult>>(e.message.toString()))
                     }
             }
@@ -176,14 +176,14 @@ internal class SearchRepositoryImpl(
                                     count++
                                     countinueParam = values.continuation
                                 }.onFailure {
-                                    Logger.e("Continue", "Error: ${it.message}")
+                                    Logger.e("Continue", "Error: ${it::class.simpleName}")
                                     countinueParam = null
                                     count++
                                 }
                         }
                         emit(Resource.Success<ArrayList<PlaylistsResult>>(listPlaylist))
                     }.onFailure { e ->
-                        Logger.d("Search", "Error: ${e.message}")
+                        Logger.d("Search", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<ArrayList<PlaylistsResult>>(e.message.toString()))
                     }
             }
@@ -211,14 +211,14 @@ internal class SearchRepositoryImpl(
                                     count++
                                     countinueParam = values.continuation
                                 }.onFailure {
-                                    Logger.e("Continue", "Error: ${it.message}")
+                                    Logger.e("Continue", "Error: ${it::class.simpleName}")
                                     countinueParam = null
                                     count++
                                 }
                         }
                         emit(Resource.Success<ArrayList<ArtistsResult>>(listArtist))
                     }.onFailure { e ->
-                        Logger.d("Search", "Error: ${e.message}")
+                        Logger.d("Search", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<ArrayList<ArtistsResult>>(e.message.toString()))
                     }
             }
@@ -246,14 +246,14 @@ internal class SearchRepositoryImpl(
                                     count++
                                     countinueParam = values.continuation
                                 }.onFailure {
-                                    Logger.e("Continue", "Error: ${it.message}")
+                                    Logger.e("Continue", "Error: ${it::class.simpleName}")
                                     countinueParam = null
                                     count++
                                 }
                         }
                         emit(Resource.Success<ArrayList<AlbumsResult>>(listAlbum))
                     }.onFailure { e ->
-                        Logger.d("Search", "Error: ${e.message}")
+                        Logger.d("Search", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<ArrayList<AlbumsResult>>(e.message.toString()))
                     }
             }
@@ -281,14 +281,14 @@ internal class SearchRepositoryImpl(
                                     count++
                                     countinueParam = values.continuation
                                 }.onFailure {
-                                    Logger.e("Continue", "Error: ${it.message}")
+                                    Logger.e("Continue", "Error: ${it::class.simpleName}")
                                     countinueParam = null
                                     count++
                                 }
                         }
                         emit(Resource.Success<ArrayList<PlaylistsResult>>(listPlaylist))
                     }.onFailure { e ->
-                        Logger.d("Search", "Error: ${e.message}")
+                        Logger.d("Search", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<ArrayList<PlaylistsResult>>(e.message.toString()))
                     }
             }
@@ -302,7 +302,7 @@ internal class SearchRepositoryImpl(
                     .onSuccess {
                         emit(Resource.Success(it.toDomainSearchSuggestions()))
                     }.onFailure { e ->
-                        Logger.d("Suggest", "Error: ${e.message}")
+                        Logger.d("Suggest", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<SearchSuggestions>(e.message.toString()))
                     }
             }

@@ -177,7 +177,7 @@ internal fun parsePlaylistData(
                                     ?.toInt() ?: 0
                             }
                         } catch (e: Exception) {
-                            Logger.e("PlaylistParser", "Error parsing track count: ${e.message}")
+                            Logger.e("PlaylistParser", "Error parsing track count: ${e::class.simpleName}")
                             com.sonique.logger.Logger.e("PlaylistParser", "Operation failed", e)
                             0
                         }

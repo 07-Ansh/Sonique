@@ -32,7 +32,7 @@ internal class AccountRepositoryImpl(
                 .onSuccess {
                     emit(it.map { account -> account.toDomainAccountInfo() })
                 }.onFailure {
-                    Logger.e(TAG, "getAccountInfo: ${it.message}", it)
+                    Logger.e(TAG, "getAccountInfo: ${it::class.simpleName}", it)
                     emit(emptyList())
                 }
         }.flowOn(Dispatchers.IO)

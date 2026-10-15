@@ -8,18 +8,20 @@ class DiagnosticLogger(
     fun log(level: LogLevel, tag: String, message: String, error: Throwable? = null) {
         if (!debug && level != LogLevel.ERROR) return
         val detail = error?.let { " [${it::class.simpleName}]" }.orEmpty()
-        sink(level, sanitize(tag), sanitize(message) + detail)
+        // Diagnostics must never turn a recoverable operation into a playback failure.
+        try { sink(level, sanitize(tag), sanitize(message) + detail) } catch (_: Exception) { }
     }
 
     companion object {
         // Drop structured/sensitive diagnostics rather than guessing where a secret ends.
         private val sensitive = Regex("(?i)(cookie|authorization|bearer|token|secret|password|api.?key|otp|sapisid|sp_dc|response|request.?body|headers|netscape)")
         private val objectDump = Regex("[A-Z][A-Za-z0-9_]*\\([^)]*=")
-        private val url = Regex("https?://([^/\\s?#]+)[^\\s]*", RegexOption.IGNORE_CASE)
+        private val jsonDump = Regex("\"[^\"]+\"\\s*:")
+        private val url = Regex("(https?|wss?)://([^/\\s?#]+)[^\\s]*", RegexOption.IGNORE_CASE)
 
         fun sanitize(value: String): String {
-            if (sensitive.containsMatchIn(value) || objectDump.containsMatchIn(value)) return "[sensitive diagnostic omitted]"
-            return url.replace(value) { "https://${it.groupValues[1].substringAfterLast('@')}/[path omitted]" }
+            if (sensitive.containsMatchIn(value) || objectDump.containsMatchIn(value) || jsonDump.containsMatchIn(value)) return "[sensitive diagnostic omitted]"
+            return url.replace(value) { "${it.groupValues[1]}://${it.groupValues[2].substringAfterLast('@')}/[path omitted]" }
                 .replace('\n', ' ').replace('\r', ' ').take(1000)
         }
     }

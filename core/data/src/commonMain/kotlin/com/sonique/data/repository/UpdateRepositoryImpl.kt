@@ -72,7 +72,7 @@ internal class UpdateRepositoryImpl(
             }
             Result.success(releases)
         } catch (e: Exception) {
-            Logger.e("UpdateRepositoryImpl", "Failed to fetch all releases: ${e.message}")
+            Logger.e("UpdateRepositoryImpl", "Failed to fetch all releases: ${e::class.simpleName}")
             Result.failure(e)
         }
     }

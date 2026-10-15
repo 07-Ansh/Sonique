@@ -291,7 +291,7 @@ fun NewPlayerScreen(
                         sharedViewModel.setBitmap(bm)
                     }
                 } catch (e: Exception) {
-                    Logger.e("NewPlayerScreen", "Failed to extract bitmap: ${e.message}")
+                    Logger.e("NewPlayerScreen", "Failed to extract bitmap: ${e::class.simpleName}")
                 }
             }
         }
@@ -305,7 +305,7 @@ fun NewPlayerScreen(
                 try {
                     paletteState.generate(bm)
                 } catch (e: Exception) {
-                    Logger.e("NewPlayerScreen", "Failed to generate palette: ${e.message}")
+                    Logger.e("NewPlayerScreen", "Failed to generate palette: ${e::class.simpleName}")
                 }
             }
         }

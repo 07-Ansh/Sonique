@@ -45,6 +45,10 @@ only test that connects to the installed app, through its ordinary media-session
 
 Select a live track through the app, play it, and download it. Confirm `Downloaded` before
 running the offline check. This preserves the app data and restores networking in `finally`.
+The runner captures a paused READY external-controller sample before restart, then waits at
+most 30 seconds for READY on the same track with playback and play intent false and no error.
+It asserts the restored position only after readiness; readiness never waits for a particular
+position. All readiness samples remain in `offline-restore-readiness.json`, including failures.
 API 26 network toggling requires `adb root` on the isolated official userdebug image.
 
 ```powershell

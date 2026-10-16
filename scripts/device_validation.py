@@ -62,6 +62,18 @@ def fresh_anr_events(before, after, package, process_ids):
     return events
 
 
+def paused_player_ready(sample, media_id):
+    return (isinstance(media_id, str) and bool(media_id.strip()) and
+            sample.get("mediaId") == media_id and sample.get("state") == 3 and
+            sample.get("isPlaying") is False and sample.get("playWhenReady") is False and
+            sample.get("error") is None)
+
+
+def assert_restored_position(before, restored):
+    assert before["mediaId"] == restored["mediaId"], {"before": before, "restored": restored}
+    assert abs(restored["positionMs"]-before["positionMs"]) <= 2500, {"before": before, "restored": restored}
+
+
 class Device:
     def __init__(self, serial, output=None):
         if not serial:
@@ -298,7 +310,9 @@ class Device:
         return {"before": before, "after": after, "pid": pid,
                 "beforeServiceRecord": before_record, "afterServiceRecord": after_record}
 
-    def probe(self, package, command="inspect", **values):
+    def probe(self, package, command="inspect", timeout=60, **values):
+        if not 0 < timeout <= 60:
+            raise ValueError("Session probe timeout must be positive and at most sixty seconds")
         args = ["am", "instrument", "-w", "-r", "-e", "class", "com.sonique.media3.AppSessionProbe",
                 "-e", "targetPackage", package, "-e", "command", command]
         for key, value in values.items():
@@ -325,7 +339,7 @@ class Device:
         reader.start()
         timed_out = False
         try:
-            process.wait(timeout=60)
+            process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
         finally:
@@ -343,7 +357,7 @@ class Device:
             except OSError as error:
                 print(f"Unable to write session probe diagnostics: {error}", file=sys.stderr)
         if timed_out:
-            raise TimeoutError(f"{self.serial}: session probe exceeded 60 seconds; see session-probe.txt")
+            raise TimeoutError(f"{self.serial}: session probe exceeded {timeout:g} seconds; see session-probe.txt")
         if reader_errors:
             raise AssertionError(f"Session probe output/cleanup failed: {reader_errors}; see session-probe.txt")
         if process.returncode or not samples or not re.search(r"OK \(1 test\)", "".join(lines)):
@@ -372,6 +386,37 @@ class Device:
         return re.search(r"OK \((\d+) tests?\)", text)[1]
 
     def offline_restore(self, package):
+        readiness = {}
+        def wait_for_paused_ready(phase, media_id=None):
+            evidence = {"status": "waiting", "expectedMediaId": media_id, "samples": []}
+            readiness[phase] = evidence
+            deadline = time.monotonic()+30
+            try:
+                while time.monotonic() < deadline:
+                    remaining = deadline-time.monotonic()
+                    if remaining <= 0:
+                        break
+                    sample = self.probe(package, timeout=min(15, remaining))
+                    evidence["samples"].append(sample)
+                    if media_id is None and isinstance(sample.get("mediaId"), str) and sample["mediaId"].strip():
+                        media_id = sample["mediaId"]
+                        evidence["expectedMediaId"] = media_id
+                    if sample.get("error") is not None:
+                        raise AssertionError({"phase": phase, "playerError": sample})
+                    if paused_player_ready(sample, media_id):
+                        evidence["status"] = "ready"
+                        return sample
+                    write_report(self.output / "offline-restore-readiness.json", readiness)
+                    remaining = deadline-time.monotonic()
+                    if remaining > 0:
+                        time.sleep(min(0.5, remaining))
+                raise TimeoutError(f"{phase}: expected paused READY player did not become available within thirty seconds")
+            except Exception as error:
+                evidence.update(status="failed", **error_details(error))
+                raise
+            finally:
+                write_report(self.output / "offline-restore-readiness.json", readiness)
+
         if self.shell("getprop", "ro.build.version.sdk").strip() == "26":
             # This official API 26 userdebug image kills non-root svc commands (137).
             # Limit privileged network control to explicitly selected disposable emulators.
@@ -381,14 +426,19 @@ class Device:
             self.adb("wait-for-device", timeout=30)
         self.shell("input", "keyevent", 127)
         before = self.wait(lambda: (s if (s := self.session(package)) and s["state"] == "PAUSED" else None), 20, "pause before restart")
+        before_probe = wait_for_paused_ready("beforeRestart")
         time.sleep(2)  # Allow the ordinary asynchronous transition save to finish.
         try:
             self.shell("svc", "wifi", "disable")
             self.shell("svc", "data", "disable")
             self.cold_start(package)
+            restored_probe = wait_for_paused_ready("afterRestart", before_probe["mediaId"])
             restored = self.wait(lambda: (s if (s := self.session(package)) and s["state"] == "PAUSED" else None), 30, "saved queue restoration")
-            if restored["description"] != before["description"] or abs(restored["position"]-before["position"]) > 2500:
+            if restored["description"] != before["description"]:
                 raise AssertionError({"before": before, "restored": restored})
+            # Readiness never depends on the expected position: a READY player at the
+            # wrong position must fail this assertion rather than be waited past.
+            assert_restored_position(before_probe, restored_probe)
             # A restored paused session has not acquired the global media-key target yet.
             # Address the service explicitly, just like an external media controller.
             self.probe(package, "play")
@@ -396,8 +446,9 @@ class Device:
             time.sleep(3)
             self.shell("input", "keyevent", 127)
             after = self.wait(lambda: (s if (s := self.session(package)) and s["state"] == "PAUSED" else None), 20, "offline pause")
-            assert after["error"] == "null" and after["position"] > restored["position"] + 1000, after
-            return {"before": before, "restored": restored, "playing": playing, "after": after}
+            assert after["error"] == "null" and after["position"] > restored_probe["positionMs"] + 1000, after
+            return {"before": before, "restored": restored, "beforeProbe": before_probe,
+                    "restoredProbe": restored_probe, "readiness": readiness, "playing": playing, "after": after}
         finally:
             original_error = sys.exc_info()[1]
             restore_errors = []

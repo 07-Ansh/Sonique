@@ -2,7 +2,8 @@
 
 Run from the repository root with Python 3 and the Android SDK in `ANDROID_HOME`
 (the Windows default SDK path is also detected). Results go under ignored `build/device-validation`.
-Never run destructive scenarios on a personal device or an existing AVD.
+Use only AVDs created for validation. Preserve personal devices and AVDs; reuse the isolated
+test AVDs without wiping their data.
 
 ## Isolated emulators
 
@@ -60,8 +61,9 @@ that copy with package `com.sonique.app`. Never alter production signing or the 
 ### Installed app proxy checks
 
 The loopback fixture below forwards HTTP (including CONNECT tunnels) or SOCKS5 with a bounded
-600 second lifetime and 30 second idle timeout. In the isolated emulator's existing proxy
-settings, use host `10.0.2.2` and the explicit port. Select a fresh uncached live track and
+600 second lifetime and 30 second idle timeout. The current Settings UI has no proxy controls;
+configure the existing proxy preferences through the normal backup/import flow described
+below, using host `10.0.2.2` and the explicit port. Select a fresh uncached live track and
 verify a destination/status row appears in the JSONL evidence. Rows contain only method,
 host, port, status, and duration; payloads, full URLs, and credentials are never recorded.
 
@@ -76,6 +78,28 @@ row. Restart without `--deny` and retry successfully. An unused port also tests 
 endpoint. Restore the emulator's original proxy settings and stop the fixture afterward.
 The installed-app check complements the instrumentation origin counter assertion that
 failures never bypass the configured proxy.
+
+On the isolated test AVD, pause playback, allow the transition save to finish, then open
+Settings → Backup → Backup and save the `.backup` file into Downloads. Pull that export into
+`build/` and preserve the original. It is a ZIP containing `settings.preferences_pb` and the
+library database, plus optional downloaded data. The helper creates a new ZIP containing
+only the settings entry; every other preference map entry is preserved byte-for-byte.
+
+```powershell
+python scripts/create_proxy_backup.py --backup build/device-validation/release-baseline.backup --mode http --host 10.0.2.2 --port 8890 --output build/device-validation/release-http.backup
+python scripts/create_proxy_backup.py --backup build/device-validation/release-baseline.backup --mode socks --host 10.0.2.2 --port 8891 --output build/device-validation/release-socks.backup
+python scripts/create_proxy_backup.py --backup build/device-validation/release-baseline.backup --mode disabled --output build/device-validation/release-proxy-disabled.backup
+```
+
+Push the generated file to the same AVD's Downloads, then select it through Settings → Backup
+→ Restore Your Data. The existing restore implementation processes ZIP entries independently:
+it replaces settings, while database and download files are touched only when their entries
+are present. It restarts and exits the process, discarding DataStore's loaded settings cache.
+Export once after restart to verify the intended proxy keys persisted; an in-flight save
+before process exit could otherwise overwrite the imported settings. Enabled modes set the
+existing `using_proxy` string to `TRUE`, `proxy_type` to `http`/`socks`, `proxy_host` to the
+host string, and `proxy_port` to an integer. Disabled mode changes only `using_proxy` to
+`FALSE`. Keep these test exports local under `build/`; never use another user's backup.
 
 ## PCM crossfade checks
 

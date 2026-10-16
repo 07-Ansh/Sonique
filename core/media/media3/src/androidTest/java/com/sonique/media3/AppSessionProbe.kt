@@ -34,6 +34,8 @@ class AppSessionProbe {
                 assertTrue(controller.isConnected)
                 when (args.getString("command", "inspect")) {
                     "play" -> controller.play()
+                    "prepare" -> controller.prepare()
+                    "retry" -> { controller.prepare(); controller.play() }
                     "pause" -> controller.pause()
                     "next" -> controller.seekToNextMediaItem()
                     "previous" -> controller.seekToPreviousMediaItem()

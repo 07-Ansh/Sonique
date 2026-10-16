@@ -1118,6 +1118,12 @@ internal class CrossfadeExoPlayerAdapter(
 
         val listener =
             object : Player.Listener {
+                override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                    if (player !== currentPlayer || reason != Player.DISCONTINUITY_REASON_SEEK) return
+                    cachedPosition = newPosition.positionMs
+                    listeners.forEach { it.onSeek(newPosition.positionMs) }
+                }
+
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     if (player === currentPlayer) internalPlayWhenReady = playWhenReady
                 }

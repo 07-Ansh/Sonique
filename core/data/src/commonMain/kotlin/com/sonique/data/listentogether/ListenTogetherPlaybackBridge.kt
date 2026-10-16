@@ -24,6 +24,13 @@ import com.sonique.listentogether.TrackInfo
 
 private const val TAG = "ListenTogetherBridge"
 
+internal fun shouldPublishRoomSeek(progress: SimpleMediaState.Progress, previousPosition: Long?, elapsedMs: Long, isPlaying: Boolean): Boolean {
+    if (progress.isSeek) return true
+    if (previousPosition == null) return false
+    val expected = previousPosition + if (isPlaying) elapsedMs else 0L
+    return abs(progress.progress - expected) >= 2_500L
+}
+
 /** What the guest reacts to. A data class so `distinctUntilChanged` compares every field. */
 private data class RoomSnapshot(
     val track: RoomTrack?,
@@ -438,16 +445,15 @@ class ListenTogetherPlaybackBridge(
      * Neither `nowPlaying` nor `controlState` changes when the host drags the scrubber, so without
      * this a seek is simply never sent and guests keep playing from wherever they were.
      *
-     * Detected off `SimpleMediaState.Progress`, which both platforms already emit — ListenTogether uses
-     * Media3's `onPositionDiscontinuity(DISCONTINUITY_REASON_SEEK)`, but that is an Android-only
-     * API and Desktop runs mpv. A seek is a position that moved further than wall-clock time could
-     * account for; ordinary playback advances roughly in step with it.
+     * Android marks explicit player seek events in `SimpleMediaState.Progress`, including while
+     * paused. Platforms without that event retain the progress-jump fallback.
      */
     private suspend fun publishSeeksAsHost() {
         var lastProgress = 0L
         var lastAt = 0L
         handler.simpleMediaState.collect { mediaState ->
-            val progress = (mediaState as? SimpleMediaState.Progress)?.progress ?: return@collect
+            val progressState = mediaState as? SimpleMediaState.Progress ?: return@collect
+            val progress = progressState.progress
             val now = PROCESS_START.elapsedNow().inWholeMilliseconds
             val previous = lastProgress
             val previousAt = lastAt
@@ -456,11 +462,9 @@ class ListenTogetherPlaybackBridge(
 
             val state = repository.room.value
             if (!state.inRoom || !state.isHost || applyingRemote) return@collect
-            if (previousAt == 0L) return@collect
-
             val elapsed = now - previousAt
             val expected = previous + if (handler.player.isPlaying) elapsed else 0L
-            if (kotlin.math.abs(progress - expected) < SEEK_DETECT_MS) return@collect
+            if (!shouldPublishRoomSeek(progressState, previous.takeIf { previousAt != 0L }, elapsed, handler.player.isPlaying)) return@collect
 
             Logger.i(TAG, "Host publishing SEEK to $progress (expected ~$expected)")
             session.sendPlaybackAction(
@@ -535,11 +539,6 @@ class ListenTogetherPlaybackBridge(
          */
         const val SEEK_TOLERANCE_MS = 750L
 
-        /**
-         * A jump larger than this is a seek rather than playback advancing. Comfortably above the
-         * progress tick interval so ordinary drift never trips it.
-         */
-        const val SEEK_DETECT_MS = 2_500L
         const val READY_BUFFER_PERCENT = 5
     }
 }

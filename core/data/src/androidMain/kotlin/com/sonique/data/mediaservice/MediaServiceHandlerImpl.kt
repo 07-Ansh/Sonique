@@ -1938,6 +1938,11 @@ internal class MediaServiceHandlerImpl(
         }
     }
 
+    override fun onSeek(positionMs: Long) {
+        _simpleMediaState.value = SimpleMediaState.Progress(positionMs, isSeek = true)
+        mayBeSaveRecentSong()
+    }
+
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         _controlState.value = _controlState.value.copy(isPlaying = isPlaying)
         mayBeSaveRecentSong()

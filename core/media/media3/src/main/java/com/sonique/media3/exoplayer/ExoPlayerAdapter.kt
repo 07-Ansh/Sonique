@@ -324,6 +324,10 @@ class ExoPlayerAdapter(
             listeners.forEach { it.onMediaItemTransition(genericMediaItem, domainReason) }
         }
 
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) listeners.forEach { it.onSeek(newPosition.positionMs) }
+        }
+
         override fun onTracksChanged(tracks: Tracks) {
             val genericTracks = tracks.toGenericTracks()
             listeners.forEach { it.onTracksChanged(genericTracks) }

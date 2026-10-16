@@ -214,6 +214,7 @@ sealed class SimpleMediaState {
 
     data class Progress(
         val progress: Long,
+        val isSeek: Boolean = false,
     ) : SimpleMediaState()
 
     data class Buffering(

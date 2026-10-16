@@ -297,6 +297,31 @@ class PlaybackDeviceTest {
         }
     }
 
+    @Test fun pausedSessionSeeksNotifyTheHandlerWithoutPlaybackProgress(): Unit = runBlocking {
+        val player = player(PlaybackSettingsStore(flowOf(PlaybackSettings()), scope))
+        withContext(Dispatchers.Main) { player.setMediaItem(tone("paused-seek")) }
+        until { player.forwardingPlayer.playbackState == Player.STATE_READY }
+        val seeks = CopyOnWriteArrayList<Long>()
+        val session = withContext(Dispatchers.Main) {
+            player.addListener(object : MediaPlayerListener {
+                override fun onSeek(positionMs: Long) { seeks += positionMs }
+            })
+            MediaSession.Builder(context, player.forwardingPlayer).setId(UUID.randomUUID().toString()).build().also { sessions += it }
+        }
+        val future = withContext(Dispatchers.Main) { MediaController.Builder(context, session.token).buildAsync() }
+        val controller = future.get(5, TimeUnit.SECONDS).also { controllers += it }
+        withContext(Dispatchers.Main) { controller.seekTo(3456) }
+        until { seeks.lastOrNull() == 3456L }
+        withContext(Dispatchers.Main) { controller.seekTo(4000) }
+        until { seeks.lastOrNull() == 4000L }
+        withContext(Dispatchers.Main) {
+            assertEquals(listOf(3456L, 4000L), seeks.toList())
+            assertEquals(4000L, player.currentPosition)
+            assertFalse(player.playWhenReady)
+            assertFalse(player.isPlaying)
+        }
+    }
+
     private suspend fun crossfade(dj: Boolean, pauseAndSeek: Boolean = false, network: Boolean = false, cached: Boolean = false, threeTracks: Boolean = false) {
         val store = PlaybackSettingsStore(flowOf(PlaybackSettings(crossfadeEnabled = true, crossfadeDurationMs = 3000, crossfadeDjMode = dj)), scope)
         val origin = if (network) ToneHttpServer(root).also { origins += it } else null

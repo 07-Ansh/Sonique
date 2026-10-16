@@ -381,7 +381,8 @@ internal fun provideCacheDataSource(
                         HttpLoggingInterceptor().apply {
                             level = HttpLoggingInterceptor.Level.NONE
                         },
-                    ).callTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    // Bound stalled I/O below without limiting the lifetime of an active stream.
+                    ).callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .connectTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .readTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
                     .writeTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)

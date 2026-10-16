@@ -5,5 +5,10 @@
         <package android:name="com.sonique.app.dev" />
         <package android:name="com.sonique.app" />
     </queries>
-    <application android:usesCleartextTraffic="true" />
+    <application android:usesCleartextTraffic="true">
+        <service
+            android:name="com.sonique.media3.PreferencesStorageRaceService"
+            android:exported="false"
+            android:process=":preferences_storage_race" />
+    </application>
 </manifest>

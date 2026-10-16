@@ -1,8 +1,11 @@
 package com.sonique.app
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.Application
 import android.database.CursorWindow
+import android.os.Build
+import android.os.Process
 import android.util.Log
 import com.sonique.logger.Logger
 import androidx.appcompat.app.AppCompatDelegate
@@ -18,6 +21,9 @@ import coil3.request.CachePolicy
 import coil3.request.crossfade
 import com.sonique.data.di.loader.loadAllModules
 import com.sonique.app.di.viewModelModule
+import com.sonique.app.startup.applicationProcessName
+import com.sonique.app.startup.findProcessName
+import com.sonique.app.startup.runMainProcessStartup
 import multiplatform.network.cmptoast.AppContext
 import okhttp3.OkHttpClient
 import okio.FileSystem
@@ -43,6 +49,25 @@ class SoniqueApplication :
         super.onCreate()
         Logger.configure(debug = BuildConfig.DEBUG)
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+        val processName = applicationProcessName(
+            modernName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) ({ getProcessName() }) else null,
+            legacyName = {
+                findProcessName(
+                    Process.myPid(),
+                    getSystemService(ActivityManager::class.java)?.runningAppProcesses
+                        ?.map { it.pid to it.processName }.orEmpty(),
+                )
+            },
+        )
+        // The crash activity runs in a separate process and must not open the app's
+        // single-process stores or playback resources alongside a restarted service.
+        if (!runMainProcessStartup(packageName, processName, ::initializeApplicationServices)) {
+            Logger.i("SoniqueApplication", "Auxiliary or unidentified process: application services skipped")
+            return
+        }
+    }
+
+    private fun initializeApplicationServices() {
         startKoin {
             androidLogger(level = Level.ERROR)
             androidContext(this@SoniqueApplication)

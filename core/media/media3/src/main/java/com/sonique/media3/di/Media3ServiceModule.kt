@@ -227,7 +227,7 @@ private fun Cache.isFullyCached(
 }
 
 @UnstableApi
-private fun provideResolvingDataSourceFactory(
+internal fun provideResolvingDataSourceFactory(
     cacheDataSourceFactory: CacheDataSource.Factory,
     downloadCache: SimpleCache,
     playerCache: SimpleCache,
@@ -235,7 +235,6 @@ private fun provideResolvingDataSourceFactory(
     streamRepository: StreamRepository,
     coroutineScope: CoroutineScope,
 ): DataSource.Factory {
-    val chunkLength = 10 * 512 * 1024L
     return ResolvingDataSource.Factory(cacheDataSourceFactory) { dataSpec ->
         val mediaId = dataSpec.key ?: error("No media id")
         Logger.w("Stream", mediaId)
@@ -253,7 +252,7 @@ private fun provideResolvingDataSourceFactory(
                 }
             }
             Logger.w("Stream", "Downloaded $mediaId")
-            return@Factory dataSpec.subrange(dataSpec.uriPositionOffset, chunkLength)
+            return@Factory dataSpec
         }
         if (playerCache.isFullyCached(mediaId, dataSpec.position)) {
             if (dataSpec.position == 0L) {
@@ -268,7 +267,7 @@ private fun provideResolvingDataSourceFactory(
                 }
             }
             Logger.w("Stream", "Cached $mediaId")
-            return@Factory dataSpec.subrange(dataSpec.uriPositionOffset, chunkLength)
+            return@Factory dataSpec
         }
         var dataSpecReturn: DataSpec = dataSpec
         var resolved = false
@@ -281,7 +280,7 @@ private fun provideResolvingDataSourceFactory(
                     if (videoUrl != null && it.expiredTime > now()) {
                         Logger.d("Stream", videoUrl)
                         Logger.w("Stream", "Video from cached format")
-                        dataSpecReturn = dataSpec.withUri(videoUrl.toUri()).subrange(dataSpec.uriPositionOffset, chunkLength)
+                        dataSpecReturn = dataSpec.withUri(videoUrl.toUri())
                         resolved = true
                         return@runBlocking
                     }
@@ -296,7 +295,7 @@ private fun provideResolvingDataSourceFactory(
                     ?.let {
                         Logger.d("Stream", it)
                         Logger.w("Stream", "Video")
-                        dataSpecReturn = dataSpec.withUri(it.toUri()).subrange(dataSpec.uriPositionOffset, chunkLength)
+                        dataSpecReturn = dataSpec.withUri(it.toUri())
                         resolved = true
                     }
             } else {
@@ -305,7 +304,7 @@ private fun provideResolvingDataSourceFactory(
                     if (audioUrl != null && it.expiredTime > now()) {
                         Logger.d("Stream", audioUrl)
                         Logger.w("Stream", "Audio from cached format")
-                        dataSpecReturn = dataSpec.withUri(audioUrl.toUri()).subrange(dataSpec.uriPositionOffset, chunkLength)
+                        dataSpecReturn = dataSpec.withUri(audioUrl.toUri())
                         resolved = true
                         return@runBlocking
                     }
@@ -320,7 +319,7 @@ private fun provideResolvingDataSourceFactory(
                     ?.let {
                         Logger.d("Stream", it)
                         Logger.w("Stream", "Audio")
-                        dataSpecReturn = dataSpec.withUri(it.toUri()).subrange(dataSpec.uriPositionOffset, chunkLength)
+                        dataSpecReturn = dataSpec.withUri(it.toUri())
                         resolved = true
                     }
             }

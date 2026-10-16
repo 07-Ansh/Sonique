@@ -23,6 +23,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +60,8 @@ class PreferencesStorageRaceDeviceTest {
             override fun onServiceDisconnected(name: ComponentName) = Unit
         }
         assertTrue(context.bindService(Intent(context, PreferencesStorageRaceService::class.java), service, Context.BIND_AUTO_CREATE))
-        val aPreferences = mutablePreferencesOf(stringPreferencesKey("fixture") to "A")
+        // Replace B's complete protobuf header so its remaining string bytes are tags.
+        val aPreferences = mutablePreferencesOf(stringPreferencesKey("fixture") to "A".repeat(64))
         val aSerializer = object : Serializer<Preferences> {
             override val defaultValue = PreferencesFileSerializer.defaultValue
             override suspend fun readFrom(input: InputStream) = PreferencesFileSerializer.readFrom(input)
@@ -85,7 +88,12 @@ class PreferencesStorageRaceDeviceTest {
             File(root, "published-incomplete.preferences_pb").writeBytes(published)
             val failure = runCatching { decode(published) }.exceptionOrNull()
             assertTrue("A published final file is malformed", failure is CorruptionException)
-            assertTrue("The leftover valid string bytes become illegal wire tags", failure?.cause?.message.orEmpty().contains("invalid wire type"))
+            val causeChain = causes(failure)
+            val causeDescription = causeChain.joinToString(" -> ") { "${it.javaClass.name}: ${it.message}" }
+            assertTrue(
+                "The leftover valid string bytes must produce illegal wire tags: $causeDescription",
+                causeChain.any { it.message.orEmpty().contains("invalid wire type") },
+            )
             assertEquals("B itself encoded a valid complete preference value", "G".repeat(16_384), decode(File(root, "b-valid.preferences_pb").readBytes())[stringPreferencesKey("fixture")])
 
             File(root, "allow-b-finish").writeText("continue")
@@ -104,7 +112,8 @@ class PreferencesStorageRaceDeviceTest {
             instrumentation.sendStatus(0, Bundle().apply {
                 putString("SONIQUE_PREFERENCES_RACE", JSONObject().put("fixtureRoot", root.absolutePath)
                     .put("writerAPid", Process.myPid()).put("writerBPid", otherPid)
-                    .put("publishedMalformedBytes", published.size).put("singleOwnerRestored", true).toString())
+                    .put("publishedMalformedBytes", published.size).put("corruptionCauseChain", causeDescription)
+                    .put("singleOwnerRestored", true).toString())
             })
         } finally {
             File(root, "allow-b-finish").writeText("cleanup")
@@ -119,4 +128,15 @@ class PreferencesStorageRaceDeviceTest {
 
     private suspend fun decode(bytes: ByteArray): Preferences =
         PreferencesFileSerializer.readFrom(ByteArrayInputStream(bytes))
+
+    private fun causes(failure: Throwable?): List<Throwable> {
+        val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        val chain = mutableListOf<Throwable>()
+        var current = failure
+        while (current != null && seen.add(current)) {
+            chain += current
+            current = current.cause
+        }
+        return chain
+    }
 }

@@ -6,21 +6,121 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import re
 import sys
 import time
 from device_validation import Device, error_details, utc_now, write_report
 
 
-def positions(host, guest, package):
+class ClockCalibrationError(RuntimeError):
+    pass
+
+
+def clock_read(device, format, timeout=2):
+    sent = time.monotonic() * 1000
+    raw = device.adb("exec-out", "date", format, timeout=timeout).strip()
+    received = time.monotonic() * 1000
+    return {"raw": raw, "sentHostMonotonicMs": sent, "receivedHostMonotonicMs": received}
+
+
+def calibration_sample(device_epoch_ms, sent, received):
+    assert received >= sent
+    return {"deviceEpochMs": device_epoch_ms, "sentHostMonotonicMs": sent,
+            "receivedHostMonotonicMs": received, "roundTripMs": received-sent,
+            "offsetToHostMonotonicMs": (sent+received)/2-device_epoch_ms,
+            "uncertaintyMs": (received-sent)/2+1}
+
+
+def select_calibration(samples, method):
+    lower = max(sample["offsetToHostMonotonicMs"]-sample["uncertaintyMs"] for sample in samples)
+    upper = min(sample["offsetToHostMonotonicMs"]+sample["uncertaintyMs"] for sample in samples)
+    if lower > upper:
+        raise ClockCalibrationError("Device clock changed during calibration")
+    best = min(samples, key=lambda sample: sample["uncertaintyMs"])
+    return {**best, "method": method, "samples": samples}
+
+
+def calibrate_clock(device):
+    first = clock_read(device, "+%s%3N")
+    if re.fullmatch(r"\d{13}", first["raw"]):
+        samples = [calibration_sample(int(first["raw"]), first["sentHostMonotonicMs"], first["receivedHostMonotonicMs"])]
+        for _ in range(4):
+            sample = clock_read(device, "+%s%3N")
+            if not re.fullmatch(r"\d{13}", sample["raw"]):
+                raise ClockCalibrationError(f"Device date stopped returning milliseconds: {sample['raw']!r}")
+            samples.append(calibration_sample(int(sample["raw"]), sample["sentHostMonotonicMs"], sample["receivedHostMonotonicMs"]))
+        return select_calibration(samples, "millisecond-midpoint")
+
+    # API 26's toybox date has no %N. A second boundary is known exactly on the device
+    # clock and lies between the preceding command's start and the following command's end.
+    deadline = first["sentHostMonotonicMs"]/1000+8
+    previous = None
+    samples = []
+    while len(samples) < 5 and time.monotonic() < deadline:
+        remaining = deadline-time.monotonic()
+        if remaining <= 0:
+            break
+        sample = clock_read(device, "+%s", timeout=min(2, remaining))
+        if not re.fullmatch(r"\d{10,11}", sample["raw"]):
+            raise ClockCalibrationError(f"Device date supports neither milliseconds nor seconds: {sample['raw']!r}")
+        second = int(sample["raw"])
+        if previous is not None:
+            delta = second-int(previous["raw"])
+            if delta < 0:
+                raise ClockCalibrationError("Device clock moved backwards during calibration")
+            if delta == 1:
+                samples.append(calibration_sample(second*1000, previous["sentHostMonotonicMs"], sample["receivedHostMonotonicMs"]))
+            # A busy emulator can skip multiple seconds between command captures. That
+            # interval cannot identify one boundary; discard it and resume from this sample.
+        previous = sample
+    if len(samples) < 3:
+        raise ClockCalibrationError(f"Only {len(samples)} second boundaries observed within eight seconds")
+    return select_calibration(samples, "second-rollover")
+
+
+def calibrate_clocks(host, guest):
     with ThreadPoolExecutor(max_workers=2) as pool:
-        samples = list(pool.map(lambda d: d.probe(package), [host, guest]))
+        return list(pool.map(calibrate_clock, [host, guest]))
+
+
+def measured_positions(samples, calibrations):
+    assert len(samples) == len(calibrations) == 2
     assert samples[0]["mediaId"] == samples[1]["mediaId"], samples
-    assert all(s["error"] is None for s in samples), samples
-    common = max(s["hostReceivedMs"] for s in samples)
-    projected = [s["positionMs"] + (common-s["hostReceivedMs"])*s["speed"] if s["isPlaying"]
-                 else s["positionMs"] for s in samples]
-    return {"samples": samples, "commonHostEpochMs": common, "projectedPositionsMs": projected,
-            "driftMs": abs(projected[0]-projected[1])}
+    assert all(sample["error"] is None for sample in samples), samples
+    captured = [sample["epochMs"]+clock["offsetToHostMonotonicMs"]
+                for sample, clock in zip(samples, calibrations)]
+    common = max(captured)
+    projected = [sample["positionMs"]+(common-at)*sample["speed"] if sample["isPlaying"]
+                 else sample["positionMs"] for sample, at in zip(samples, captured)]
+    drift = abs(projected[0]-projected[1])
+    maximum_speed = max(abs(sample["speed"]) if sample["isPlaying"] else 0 for sample in samples)
+    uncertainty = maximum_speed*sum(clock["uncertaintyMs"] for clock in calibrations)
+    return {"samples": samples, "clockCalibrations": calibrations,
+            "capturedHostMonotonicMs": captured, "commonHostMonotonicMs": common,
+            "projectedPositionsMs": projected, "driftMs": drift,
+            "measurementUncertaintyMs": uncertainty, "driftUpperBoundMs": drift+uncertainty}
+
+
+def positions(host, guest, package, calibrations=None):
+    if calibrations is None or any(time.monotonic()*1000-clock["receivedHostMonotonicMs"] > 30_000 for clock in calibrations):
+        calibrations = calibrate_clocks(host, guest)
+    def probe(device):
+        sent = time.monotonic()*1000
+        sample = device.probe(package)
+        sample["probeWindowHostMonotonicMs"] = [sent, time.monotonic()*1000]
+        return sample
+    for attempt in range(2):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            samples = list(pool.map(probe, [host, guest]))
+        result = measured_positions(samples, calibrations)
+        valid = all(sample["probeWindowHostMonotonicMs"][0]-clock["uncertaintyMs"] <= captured <=
+                    sample["probeWindowHostMonotonicMs"][1]+clock["uncertaintyMs"]
+                    for sample, clock, captured in zip(samples, calibrations, result["capturedHostMonotonicMs"]))
+        if valid:
+            return result
+        if attempt == 0:
+            calibrations = calibrate_clocks(host, guest)
+    raise ClockCalibrationError("Position capture time falls outside its probe window after recalibration")
 
 
 def collect_room_diagnostics(output, devices):
@@ -50,6 +150,7 @@ def main():
     started = time.monotonic()
     report = {"host": args.host_serial, "guest": args.guest_serial, "package": args.package,
               "started": utc_now(), "status": "running", "toleranceMs": 750,
+              "measurement": "Device capture times calibrated to host monotonic; acceptance includes uncertainty",
               "networkReconnectionRequested": args.reconnect, "checks": {}}
     checks = report["checks"]
     package = args.package
@@ -58,16 +159,18 @@ def main():
         write_report(args.output / "result.json", report)
     def synchronized(label):
         time.sleep(8)
+        calibrations = calibrate_clocks(host, guest)
         results = []
         for _ in range(3):
-            result = positions(host, guest, package)
+            result = positions(host, guest, package, calibrations)
             results.append(result)
             checks[label] = results
             checkpoint()
             assert all(s["isPlaying"] for s in result["samples"]), result
-            assert result["driftMs"] <= 750, result
+            assert result["driftUpperBoundMs"] <= 750, result
             time.sleep(2)
-        print(f"{label}: max drift {max(r['driftMs'] for r in results):.0f} ms", flush=True)
+        print(f"{label}: max drift {max(r['driftMs'] for r in results):.0f} ms; "
+              f"upper bound {max(r['driftUpperBoundMs'] for r in results):.0f} ms", flush=True)
     try:
         checkpoint()
         report["devices"] = {"host": host.identity(package), "guest": guest.identity(package)}

@@ -142,9 +142,16 @@ packet metadata, and JSON measurements. The wrapper accepts evidence paths only 
 
 In the two test apps, create a temporary room and approve only the other test client. Start
 with a queue containing at least two live tracks. The runner controls no other room/client.
-Status packets are timestamped on arrival at the host so emulator wall-clock differences do
-not skew position comparisons. The measurement includes ADB delivery latency; retain the
-raw samples and require every stabilized sample to meet the 750 ms limit.
+Position capture timestamps are calibrated to the host's monotonic clock. API 36 uses five
+millisecond clock samples; API 26 uses three to five second rollovers because its date command
+lacks millisecond support. Each playing check projects both captured positions to one common
+timestamp and requires measured drift plus calibration uncertainty to stay within 750 ms.
+Raw packet receipt timestamps remain in the evidence. The runner refreshes stale calibration
+and rejects inconsistent clocks instead of treating transport delay as playback drift.
+
+On API 26, Gboard can cover a room-code field whose accessibility bounds still appear in the
+UI dump. Hide the keyboard before tapping another field, then inspect a fresh screenshot to
+verify that the target bounds are visible.
 
 ```powershell
 python scripts/validate_listen_together.py --host-serial emulator-5554 --guest-serial emulator-5556 --package com.sonique.app.dev --reconnect --output build/device-validation/room

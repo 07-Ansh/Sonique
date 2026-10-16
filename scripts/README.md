@@ -62,6 +62,47 @@ For minified builds, sign a **copy** of the unsigned release APK with the local 
 keystore using SDK `apksigner --out build/device-validation/release-smoke.apk`. Install/run
 that copy with package `com.sonique.app`. Never alter production signing or the release output.
 
+### Preference recovery fixtures
+
+`validate_preferences.py` deliberately damages the primary preferences of a stopped test
+app. It accepts only `com.sonique.app` or `com.sonique.app.dev` on the explicitly named
+`SoniqueValidation26` / `SoniqueValidation36` AVD, verifies the emulator property, API,
+userdebug build and root UID, and preserves a complete private-data tar before each case.
+The Google Play API 36 user image cannot run this rooted fixture; use the isolated API 26
+userdebug target. Install the fixed app and test APK first, then allow one ordinary paused
+session to seed `settings.preferences_pb.lastgood` before stopping the app.
+
+```powershell
+python scripts/device_validation.py --serial emulator-5556 --api 26 probe --package com.sonique.app --command pause
+python scripts/validate_preferences.py --serial emulator-5556 --api 26 --avd SoniqueValidation26 --package com.sonique.app --apk build/device-validation/Sonique-release-preferences.apk --case invalid-wire --output build/device-validation/preferences-invalid-wire
+python scripts/validate_preferences.py --serial emulator-5556 --api 26 --avd SoniqueValidation26 --package com.sonique.app --apk build/device-validation/Sonique-release-preferences.apk --case missing-primary --output build/device-validation/preferences-missing-primary
+```
+
+Use a fresh output directory for every run. The validator checks the last-good envelope's
+magic, length, SHA-256, and complete nested protobuf, and requires all typed key/value pairs
+to match the primary before injection. It cold-starts through the ordinary media session,
+waits for paused READY restoration (or an idle player when no track was saved), and compares
+every preference afterward. Saved playback-position movement of at most 750 ms is allowed.
+The existing startup repository resets only `spotify_client_token_expires` and
+`spotify_personal_token_expires` to the current epoch second on every process start; these
+two keys must retain their long type and fall within the measured device startup window.
+Token values and every other key remain strict. Reports name the validated operational
+updates without outputting expiry or authentication values. The validator also checks exact
+quarantine bytes, matching recovered snapshot contents,
+unchanged database schemas, primary-key sets, other rows/columns, and download-file hashes.
+Only the restored song may gain exactly one listen count (`totalPlayTime`); its `inLibrary`
+and `downloadedAt` may advance monotonically within the measured device startup window.
+The window accounts for the existing converter's local-wall-time-as-UTC encoding using
+the device's measured numeric timezone offset. Raw before/after table hashes remain in
+the report, alongside the names and validated bounds of these specific startup updates.
+WorkManager's operational scheduler database is excluded from the user-data comparison.
+
+A fresh target crash stops further controller connections. Failures retain the damaged
+primary, snapshot, quarantine and backups for inspection; the script never clears app data
+or automatically restores it. Missing-primary testing renames and retains the original
+until successful verification. Raw backups can contain credentials and remain local under
+ignored `build/`; reports include key names/types and hashes, never authentication values.
+
 ### Installed app proxy checks
 
 The loopback fixture below forwards HTTP (including CONNECT tunnels) or SOCKS5 with a bounded

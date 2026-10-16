@@ -22,6 +22,16 @@ class RoomReadinessError(RuntimeError):
         self.readiness = evidence
 
 
+def assert_paused(samples):
+    assert samples and all(not sample["isPlaying"] and not sample["playWhenReady"] for sample in samples), samples
+
+
+def assert_guest_local_pause(samples):
+    assert len(samples) == 2, samples
+    assert samples[0]["isPlaying"] and samples[0]["playWhenReady"], samples
+    assert_paused([samples[1]])
+
+
 def room_playback_ready(samples):
     media_id = samples[0].get("mediaId") if len(samples) == 2 else None
     return (isinstance(media_id, str) and bool(media_id.strip()) and
@@ -249,11 +259,12 @@ def main():
         time.sleep(2)
         checks["host_pause"] = positions(host, guest, package)
         checkpoint()
-        assert not any(s["isPlaying"] for s in checks["host_pause"]["samples"])
+        assert_paused(checks["host_pause"]["samples"])
         host.probe(package, "seek", positionMs=30_000)
         time.sleep(2)
         checks["paused_seek"] = positions(host, guest, package)
         checkpoint()
+        assert_paused(checks["paused_seek"]["samples"])
         assert all(abs(s["positionMs"]-30_000) <= 750 for s in checks["paused_seek"]["samples"])
         host.probe(package, "play")
         synchronized("host_play")
@@ -261,8 +272,7 @@ def main():
         time.sleep(3)
         checks["guest_local_pause"] = positions(host, guest, package)
         checkpoint()
-        assert checks["guest_local_pause"]["samples"][0]["isPlaying"]
-        assert not checks["guest_local_pause"]["samples"][1]["isPlaying"]
+        assert_guest_local_pause(checks["guest_local_pause"]["samples"])
         guest.probe(package, "play")
         synchronized("guest_resume")
         previous = host.probe(package)["mediaId"]

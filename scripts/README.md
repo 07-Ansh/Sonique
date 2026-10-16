@@ -163,6 +163,8 @@ captured logs as well. Disconnect both clients afterward.
 Before each playing-state measurement, the runner waits up to 60 seconds for both clients
 to play the same track, then allows eight seconds for stabilization. Buffering samples are
 retained as readiness evidence and never counted as stabilized drift measurements.
+Paused checks require both actual playback and play intent to be false, so buffering cannot
+satisfy a pause assertion. Guest-local pause also requires the host to keep playing.
 
 ## Android Auto and cleanup
 

@@ -301,6 +301,8 @@ class PlaybackDeviceTest {
         val player = player(PlaybackSettingsStore(flowOf(PlaybackSettings()), scope))
         withContext(Dispatchers.Main) { player.setMediaItem(tone("paused-seek")) }
         until { player.forwardingPlayer.playbackState == Player.STATE_READY }
+        withContext(Dispatchers.Main) { player.pause() }
+        until { !player.playWhenReady && !player.isPlaying }
         val seeks = CopyOnWriteArrayList<Long>()
         val session = withContext(Dispatchers.Main) {
             player.addListener(object : MediaPlayerListener {

@@ -353,7 +353,7 @@ internal fun provideExtractorFactory(): ExtractorsFactory =
     }
 
 @OptIn(UnstableApi::class)
-private fun provideCacheDataSource(
+internal fun provideCacheDataSource(
     downloadCache: SimpleCache,
     playerCache: SimpleCache,
     context: Context,

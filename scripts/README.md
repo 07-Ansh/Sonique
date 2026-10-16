@@ -160,6 +160,10 @@ python scripts/validate_listen_together.py --host-serial emulator-5554 --guest-s
 Verify late joining, queue changes, and crossfade suppression/restoration in the app and
 captured logs as well. Disconnect both clients afterward.
 
+Before each playing-state measurement, the runner waits up to 60 seconds for both clients
+to play the same track, then allows eight seconds for stabilization. Buffering samples are
+retained as readiness evidence and never counted as stabilized drift measurements.
+
 ## Android Auto and cleanup
 
 Follow [Google's DHU workflow](https://developer.android.com/training/cars/testing/dhu): a

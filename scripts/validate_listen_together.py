@@ -16,6 +16,72 @@ class ClockCalibrationError(RuntimeError):
     pass
 
 
+class RoomReadinessError(RuntimeError):
+    def __init__(self, message, evidence):
+        super().__init__(message)
+        self.readiness = evidence
+
+
+def room_playback_ready(samples):
+    media_id = samples[0].get("mediaId") if len(samples) == 2 else None
+    return (isinstance(media_id, str) and bool(media_id.strip()) and
+            media_id == samples[1].get("mediaId") and
+            all(sample.get("isPlaying") and sample.get("error") is None for sample in samples))
+
+
+def readiness_probe(device, package, timeout):
+    raw = device.adb("shell", "am", "instrument", "-w", "-r", "-e", "class",
+                     "com.sonique.media3.AppSessionProbe", "-e", "targetPackage", package,
+                     "-e", "command", "inspect",
+                     "com.sonique.media3.test/androidx.test.runner.AndroidJUnitRunner", timeout=timeout)
+    match = re.search(r"SONIQUE_SESSION_PROBE=(\{[^\n]+\})", raw)
+    if match is None or not re.search(r"OK \(1 test\)", raw):
+        raise RuntimeError(f"Readiness probe did not complete successfully: {raw}")
+    return {**json.loads(match[1]), "rawOutput": raw}
+
+
+def wait_for_room_playback(host, guest, package, seconds=60, on_sample=None):
+    if not 1 <= seconds <= 120:
+        raise ValueError("Room readiness wait must be between one and 120 seconds")
+    started = time.monotonic()
+    deadline = started+seconds
+    evidence = {"status": "waiting", "timeoutSeconds": seconds, "attempts": []}
+    while time.monotonic() < deadline:
+        timeout = min(15, deadline-time.monotonic())
+        if timeout <= 0:
+            break
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                samples = list(pool.map(lambda device: readiness_probe(device, package, timeout), [host, guest]))
+            attempt = {"elapsedSeconds": round(time.monotonic()-started, 3), "samples": samples}
+        except Exception as error:
+            evidence.update(status="failed", elapsedSeconds=round(time.monotonic()-started, 3), **error_details(error))
+            if on_sample:
+                on_sample(evidence)
+            raise RoomReadinessError("Room readiness session probe failed", evidence) from error
+        evidence["attempts"].append(attempt)
+        evidence["elapsedSeconds"] = attempt["elapsedSeconds"]
+        if any(sample.get("error") is not None for sample in samples):
+            evidence["status"] = "failed"
+            if on_sample:
+                on_sample(evidence)
+            raise RoomReadinessError("A room client reported a playback error before readiness", evidence)
+        if room_playback_ready(samples):
+            evidence["status"] = "ready"
+            if on_sample:
+                on_sample(evidence)
+            return evidence
+        if on_sample:
+            on_sample(evidence)
+        remaining = deadline-time.monotonic()
+        if remaining > 0:
+            time.sleep(min(1, remaining))
+    evidence.update(status="timed_out", elapsedSeconds=round(time.monotonic()-started, 3))
+    if on_sample:
+        on_sample(evidence)
+    raise RoomReadinessError("Room clients did not play the same track within the readiness deadline", evidence)
+
+
 def clock_read(device, format, timeout=2):
     sent = time.monotonic() * 1000
     raw = device.adb("exec-out", "date", format, timeout=timeout).strip()
@@ -158,6 +224,10 @@ def main():
         report["updated"] = utc_now()
         write_report(args.output / "result.json", report)
     def synchronized(label):
+        def readiness_checkpoint(evidence):
+            checks[f"{label}_readiness"] = evidence
+            checkpoint()
+        wait_for_room_playback(host, guest, package, on_sample=readiness_checkpoint)
         time.sleep(8)
         calibrations = calibrate_clocks(host, guest)
         results = []

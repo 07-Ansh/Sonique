@@ -286,6 +286,17 @@ class PlaybackDeviceTest {
         }
     }
 
+    @Test fun sessionSeekPositionIsVisibleWithoutWaitingForThePollingCache(): Unit = runBlocking {
+        val player = player(PlaybackSettingsStore(flowOf(PlaybackSettings()), scope))
+        withContext(Dispatchers.Main) { player.setMediaItem(tone("position")) }
+        until { player.forwardingPlayer.playbackState == Player.STATE_READY }
+        withContext(Dispatchers.Main) {
+            player.forwardingPlayer.seekTo(3456)
+            assertEquals(3456L, player.currentPosition)
+            assertEquals(3456L, player.contentPosition)
+        }
+    }
+
     private suspend fun crossfade(dj: Boolean, pauseAndSeek: Boolean = false, network: Boolean = false, cached: Boolean = false, threeTracks: Boolean = false) {
         val store = PlaybackSettingsStore(flowOf(PlaybackSettings(crossfadeEnabled = true, crossfadeDurationMs = 3000, crossfadeDjMode = dj)), scope)
         val origin = if (network) ToneHttpServer(root).also { origins += it } else null

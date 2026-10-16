@@ -745,7 +745,14 @@ internal class CrossfadeExoPlayerAdapter(
         get() = internalState == InternalState.PLAYING
 
     override val currentPosition: Long
-        get() = cachedPosition
+        get() {
+            val timelinePlayer = if (isCrossfading) secondaryPlayer ?: currentPlayer else currentPlayer
+            // Room commands and persistence capture their timestamp on the player thread.
+            // Pairing that timestamp with the 200 ms polling cache adds avoidable drift.
+            return if (timelinePlayer != null && android.os.Looper.myLooper() == timelinePlayer.applicationLooper) {
+                timelinePlayer.currentPosition
+            } else cachedPosition
+        }
 
     override val duration: Long
         get() = currentPlayer?.duration ?: cachedDuration
@@ -770,7 +777,7 @@ internal class CrossfadeExoPlayerAdapter(
         get() = playlist.size
 
     override val contentPosition: Long
-        get() = cachedPosition
+        get() = currentPosition
 
     override val playbackState: Int
         get() =

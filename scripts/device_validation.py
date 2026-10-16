@@ -93,7 +93,14 @@ class Device:
         raise TimeoutError(f"{self.serial}: timed out waiting for {description}")
 
     def boot(self, api):
-        self.wait(lambda: self.shell("getprop", "sys.boot_completed").strip() == "1", 180, "boot")
+        deadline = time.monotonic() + 180
+        self.adb("wait-for-device", timeout=90)
+        def ready():
+            try:
+                return self.shell("getprop", "sys.boot_completed").strip() == "1"
+            except RuntimeError:
+                return False  # ADB may reconnect while the explicitly selected AVD boots.
+        self.wait(ready, max(1, deadline - time.monotonic()), "boot")
         actual = int(self.shell("getprop", "ro.build.version.sdk").strip())
         if actual != api:
             raise AssertionError(f"Expected API {api}, found {actual}")

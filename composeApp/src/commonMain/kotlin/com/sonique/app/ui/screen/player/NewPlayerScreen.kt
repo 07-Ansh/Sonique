@@ -56,6 +56,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -135,7 +136,9 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.sonique.app.expect.ui.MediaPlayerView
+import com.sonique.app.expect.ui.MediaPlayerViewWithSubtitle
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -146,6 +149,7 @@ import com.sonique.app.extension.getAmbientAccentColor
 import com.sonique.app.extension.getAmbientTintedWhiteColor
 import com.sonique.app.extension.cleanSongTitle
 import com.sonique.app.extension.formatDuration
+import com.sonique.app.extension.rememberIsInPipMode
 import com.sonique.app.ui.component.BottomSheet
 import com.sonique.domain.utils.isVideoThumbnailUrl
 import com.sonique.app.ui.component.rememberBottomSheetState
@@ -171,10 +175,14 @@ import com.sonique.domain.mediaservice.handler.MediaPlayerHandler
 import com.sonique.domain.mediaservice.handler.RepeatState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.IconButton
 import com.sonique.app.ui.component.ExplicitBadge
 import com.sonique.app.ui.navigation.destination.list.ArtistDestination
+import com.sonique.app.ui.navigation.destination.player.FullscreenDestination
+import com.sonique.common.Config.MAIN_PLAYER
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import org.koin.compose.koinInject
@@ -199,6 +207,7 @@ import sonique.composeapp.generated.resources.skip_next
 import sonique.composeapp.generated.resources.skip_previous
 import sonique.composeapp.generated.resources.bedtime
 import sonique.composeapp.generated.resources.baseline_close_24
+import sonique.composeapp.generated.resources.baseline_fullscreen_24
 
 import kotlin.math.roundToLong
 
@@ -212,6 +221,7 @@ fun NewPlayerScreen(
     musicServiceHandler: MediaPlayerHandler = koinInject(),
     navController: NavController,
     isVisible: Boolean = false,
+    dismissIcon: ImageVector = Icons.Rounded.KeyboardArrowDown,
     onDismiss: () -> Unit = {},
 ) {
     val nowPlayingBottomSheetViewModel: NowPlayingBottomSheetViewModel = koinViewModel()
@@ -223,6 +233,7 @@ fun NewPlayerScreen(
     val sleepTimerState by sharedViewModel.sleepTimerState.collectAsStateWithLifecycle()
     val ambienceMode by sharedViewModel.ambienceMode.collectAsStateWithLifecycle()
     val likeStatus by sharedViewModel.likeStatus.collectAsStateWithLifecycle()
+    val shouldShowVideo by sharedViewModel.getVideo.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     val rawTrackTitle = currentSongData?.nowPlayingTitle ?: ""
@@ -243,7 +254,8 @@ fun NewPlayerScreen(
     val coroutineScope = rememberCoroutineScope()
 
     val canvasData = currentSongData?.canvasData
-    val isCanvasActive = canvasData != null && !showInlineLyrics
+    val isTrackVideo = currentSongData?.isVideo == true && shouldShowVideo
+    val isCanvasActive = canvasData != null && !showInlineLyrics && !isTrackVideo
     var showControls by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(canvasData, showInlineLyrics) {
@@ -580,7 +592,7 @@ fun NewPlayerScreen(
                         .align(Alignment.CenterStart)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = dismissIcon,
                         contentDescription = "Dismiss player",
                         tint = animatedActionContent,
                         modifier = Modifier.size(26.dp)
@@ -776,6 +788,77 @@ fun NewPlayerScreen(
                                 GoogleCircularProgressIndicator(
                                     color = Color.White
                                 )
+                            }
+                        }
+                    }
+                } else if (isVisible && isTrackVideo) {
+                    val timelineState by sharedViewModel.timeline.collectAsStateWithLifecycle()
+                    val isInPipMode = rememberIsInPipMode()
+                    var showVideoSubtitles by rememberSaveable { mutableStateOf(true) }
+
+                    BoxWithConstraints(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = dynamicHorizontalPadding)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(minOf(maxWidth, maxHeight * (16f / 9f)))
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(ThumbnailCornerRadius * 2))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        ) {
+                            MediaPlayerViewWithSubtitle(
+                                modifier = Modifier.fillMaxSize(),
+                                playerName = MAIN_PLAYER,
+                                shouldPip = false,
+                                shouldShowSubtitle = showVideoSubtitles,
+                                shouldScaleDownSubtitle = true,
+                                isInPipMode = isInPipMode,
+                                timelineState = timelineState,
+                                lyricsData = currentSongData?.lyricsData?.lyrics,
+                                translatedLyricsData = currentSongData?.lyricsData?.translatedLyrics?.first,
+                                mainTextStyle = MaterialTheme.typography.bodyLarge,
+                                translatedTextStyle = MaterialTheme.typography.bodyMedium,
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilledIconButton(
+                                    onClick = { showVideoSubtitles = !showVideoSubtitles },
+                                    shape = CircleShape,
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = animatedActionContainer,
+                                        contentColor = animatedActionContent,
+                                    ),
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (showVideoSubtitles) Icons.Filled.SubtitlesOff else Icons.Filled.Subtitles,
+                                        contentDescription = if (showVideoSubtitles) "Hide subtitles" else "Show subtitles",
+                                    )
+                                }
+                                FilledIconButton(
+                                    onClick = {
+                                        onDismiss()
+                                        navController.navigate(FullscreenDestination)
+                                    },
+                                    shape = CircleShape,
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = animatedActionContainer,
+                                        contentColor = animatedActionContent,
+                                    ),
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(Res.drawable.baseline_fullscreen_24),
+                                        contentDescription = "Fullscreen video",
+                                    )
+                                }
                             }
                         }
                     }

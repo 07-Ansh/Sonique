@@ -85,43 +85,6 @@ fun formatDuration(duration: Long): String {
     return String.format(Locale.ENGLISH, "%02d:%02d", minutes, seconds)
 }
 
-fun parseTimestampToMilliseconds(timestamp: String): Double {
-    val parts = timestamp.split(":")
-    val totalSeconds =
-        when (parts.size) {
-            2 -> {
-                try {
-                    val minutes = parts[0].toDouble()
-                    val seconds = parts[1].toDouble()
-                    (minutes * 60 + seconds)
-                } catch (e: NumberFormatException) {
-                     
-                    com.sonique.logger.Logger.e("AllExt", "Operation failed", e)
-                    return 0.0
-                }
-            }
-
-            3 -> {
-                try {
-                    val hours = parts[0].toDouble()
-                    val minutes = parts[1].toDouble()
-                    val seconds = parts[2].toDouble()
-                    (hours * 3600 + minutes * 60 + seconds)
-                } catch (e: NumberFormatException) {
-                     
-                    com.sonique.logger.Logger.e("AllExt", "Operation failed", e)
-                    return 0.0
-                }
-            }
-
-            else -> {
-                 
-                return 0.0
-            }
-        }
-    return totalSeconds * 1000
-}
-
 fun InputStream.zipInputStream(): ZipInputStream = ZipInputStream(this)
 
 fun OutputStream.zipOutputStream(): ZipOutputStream = ZipOutputStream(this)

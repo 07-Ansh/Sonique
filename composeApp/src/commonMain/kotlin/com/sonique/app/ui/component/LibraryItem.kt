@@ -317,7 +317,7 @@ fun LibraryItem(
                                             is PlaylistsResult -> onPlaylistClick?.invoke(item.browseId, true) ?: navController.navigate(PlaylistDestination(item.browseId, isYourYouTubePlaylist = true))
                                         }
                                     },
-                                    onLongClick = if (item is LocalPlaylistEntity && item.id != -999L && item.youtubePlaylistId == null) {
+                                    onLongClick = if (item is LocalPlaylistEntity && item.id != -999L && item.id != -998L && item.youtubePlaylistId == null) {
                                         {
                                             optionsLocalPlaylist = item
                                             showOptionsDialog = true

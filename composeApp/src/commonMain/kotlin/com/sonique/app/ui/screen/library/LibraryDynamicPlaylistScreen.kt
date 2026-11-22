@@ -63,6 +63,9 @@ import sonique.composeapp.generated.resources.Res
 import sonique.composeapp.generated.resources.baseline_arrow_back_ios_new_24
 import sonique.composeapp.generated.resources.baseline_close_24
 import sonique.composeapp.generated.resources.baseline_search_24
+import sonique.composeapp.generated.resources.cached_songs
+import sonique.composeapp.generated.resources.no_cached_songs
+import sonique.composeapp.generated.resources.no_playlists_added
 import sonique.composeapp.generated.resources.downloaded
 import sonique.composeapp.generated.resources.favorite
 import sonique.composeapp.generated.resources.followed
@@ -107,6 +110,8 @@ fun LibraryDynamicPlaylistScreen(
     var tempMostPlayed by rememberSaveable { mutableStateOf(emptyList<SongEntity>()) }
     val downloaded by viewModel.listDownloadedSong.collectAsStateWithLifecycle()
     var tempDownloaded by rememberSaveable { mutableStateOf(emptyList<SongEntity>()) }
+    val cached by viewModel.listCachedSong.collectAsStateWithLifecycle()
+    var tempCached by rememberSaveable { mutableStateOf(emptyList<SongEntity>()) }
     val hazeState =
         rememberHazeState(
             blurEnabled = true,
@@ -122,6 +127,8 @@ fun LibraryDynamicPlaylistScreen(
         Logger.w("LibraryDynamicPlaylistScreen", "Check tempMostPlayed: $tempMostPlayed")
         tempDownloaded = downloaded.filter { it.title.contains(query, ignoreCase = true) }
         Logger.w("LibraryDynamicPlaylistScreen", "Check tempDownloaded: $tempDownloaded")
+        tempCached = cached.filter { it.title.contains(query, ignoreCase = true) }
+        Logger.w("LibraryDynamicPlaylistScreen", "Check tempCached: $tempCached")
     }
 
     LazyColumn(
@@ -182,6 +189,13 @@ fun LibraryDynamicPlaylistScreen(
                             mostPlayed
                         }
 
+                    LibraryDynamicPlaylistType.Cached ->
+                        if (query.isNotEmpty() && showSearchBar) {
+                            tempCached
+                        } else {
+                            cached
+                        }
+
                     else -> emptyList()
                 },
                 key = { it.hashCode() },
@@ -201,6 +215,28 @@ fun LibraryDynamicPlaylistScreen(
                         sharedViewModel.playNext(song.toTrack())
                     },
                 )
+            }
+
+            val songsList = when (type) {
+                LibraryDynamicPlaylistType.Downloaded -> if (query.isNotEmpty() && showSearchBar) tempDownloaded else downloaded
+                LibraryDynamicPlaylistType.Favorite -> if (query.isNotEmpty() && showSearchBar) tempFavorite else favorite
+                LibraryDynamicPlaylistType.MostPlayed -> if (query.isNotEmpty() && showSearchBar) tempMostPlayed else mostPlayed
+                LibraryDynamicPlaylistType.Cached -> if (query.isNotEmpty() && showSearchBar) tempCached else cached
+                else -> emptyList()
+            }
+            if (songsList.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(top = 100.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (type == LibraryDynamicPlaylistType.Cached) stringResource(Res.string.no_cached_songs) else stringResource(Res.string.no_playlists_added),
+                            style = typo().bodyMedium,
+                            color = Color.White.copy(alpha = 0.6f),
+                        )
+                    }
+                }
             }
         }
         item {
@@ -308,12 +344,15 @@ sealed class LibraryDynamicPlaylistType {
 
     data object Downloaded : LibraryDynamicPlaylistType()
 
+    data object Cached : LibraryDynamicPlaylistType()
+
     fun name(): StringResource =
         when (this) {
             Favorite -> Res.string.favorite
             Followed -> Res.string.followed
             MostPlayed -> Res.string.most_played
             Downloaded -> Res.string.downloaded
+            Cached -> Res.string.cached_songs
         }
 
      
@@ -323,6 +362,7 @@ sealed class LibraryDynamicPlaylistType {
             Followed -> "followed"
             MostPlayed -> "most_played"
             Downloaded -> "downloaded"
+            Cached -> "cached"
         }
 
     companion object {
@@ -332,6 +372,7 @@ sealed class LibraryDynamicPlaylistType {
                 "followed" -> Followed
                 "most_played" -> MostPlayed
                 "downloaded" -> Downloaded
+                "cached" -> Cached
                 else -> throw IllegalArgumentException("Unknown type: $this")
             }
     }

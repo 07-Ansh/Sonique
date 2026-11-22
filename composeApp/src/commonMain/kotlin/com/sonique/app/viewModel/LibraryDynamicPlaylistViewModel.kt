@@ -7,6 +7,7 @@ import com.sonique.domain.data.entities.SongEntity
 import com.sonique.domain.mediaservice.handler.PlaylistType
 import com.sonique.domain.mediaservice.handler.QueueData
 import com.sonique.domain.repository.ArtistRepository
+import com.sonique.domain.repository.CacheRepository
 import com.sonique.domain.repository.SongRepository
 import com.sonique.domain.utils.toArrayListTrack
 import com.sonique.domain.utils.toTrack
@@ -15,6 +16,7 @@ import com.sonique.app.viewModel.base.BaseViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import sonique.composeapp.generated.resources.Res
 import sonique.composeapp.generated.resources.playlist
@@ -22,6 +24,7 @@ import sonique.composeapp.generated.resources.playlist
 class LibraryDynamicPlaylistViewModel(
     private val songRepository: SongRepository,
     private val artistRepository: ArtistRepository,
+    private val cacheRepository: CacheRepository,
 ) : BaseViewModel() {
     private val _listFavoriteSong: MutableStateFlow<List<SongEntity>> = MutableStateFlow(emptyList())
     val listFavoriteSong: StateFlow<List<SongEntity>> get() = _listFavoriteSong
@@ -35,11 +38,15 @@ class LibraryDynamicPlaylistViewModel(
     private val _listDownloadedSong: MutableStateFlow<List<SongEntity>> = MutableStateFlow(emptyList())
     val listDownloadedSong: StateFlow<List<SongEntity>> get() = _listDownloadedSong
 
+    private val _listCachedSong: MutableStateFlow<List<SongEntity>> = MutableStateFlow(emptyList())
+    val listCachedSong: StateFlow<List<SongEntity>> get() = _listCachedSong
+
     init {
         getFavoriteSong()
         getFollowedArtist()
         getMostPlayedSong()
         getDownloadedSong()
+        getCachedSong()
     }
 
     private fun getFavoriteSong() {
@@ -83,6 +90,18 @@ class LibraryDynamicPlaylistViewModel(
         }
     }
 
+    private fun getCachedSong() {
+        viewModelScope.launch {
+            val cachedIds = cacheRepository.getFullyCachedSongIds(Config.PLAYER_CACHE)
+            val songs = cachedIds.mapNotNull { id ->
+                songRepository.getSongById(id).firstOrNull()
+            }
+            _listCachedSong.value = songs.sortedByDescending {
+                it.favoriteAt ?: it.inLibrary
+            }
+        }
+    }
+
     fun playSong(
         videoId: String,
         type: LibraryDynamicPlaylistType,
@@ -94,6 +113,7 @@ class LibraryDynamicPlaylistViewModel(
                     LibraryDynamicPlaylistType.Downloaded -> listDownloadedSong.value to listDownloadedSong.value.find { it.videoId == videoId }
                     LibraryDynamicPlaylistType.Followed -> return@launch
                     LibraryDynamicPlaylistType.MostPlayed -> listMostPlayedSong.value to listMostPlayedSong.value.find { it.videoId == videoId }
+                    LibraryDynamicPlaylistType.Cached -> listCachedSong.value to listCachedSong.value.find { it.videoId == videoId }
                 }
             if (playTrack == null) return@launch
             setQueueData(

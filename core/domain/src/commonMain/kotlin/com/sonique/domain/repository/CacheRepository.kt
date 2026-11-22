@@ -6,5 +6,9 @@ interface CacheRepository {
     suspend fun clearCache(cacheName: String)
 
     suspend fun getAllCacheKeys(cacheName: String): List<String>
+
+    suspend fun getFullyCachedSongIds(cacheName: String): List<String>
+
+    suspend fun removeCachedSong(cacheName: String, mediaId: String)
 }
 

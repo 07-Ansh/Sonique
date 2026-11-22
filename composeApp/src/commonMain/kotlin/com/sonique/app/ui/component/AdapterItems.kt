@@ -367,9 +367,10 @@ fun HomeItemContentPlaylist(
                     is AlbumsResult -> data.thumbnails.lastOrNull()?.url
                     else -> null
                 }
-            val isDownloadedPlaylist = (data is LocalPlaylistEntity && data.id == -999L) ||
+            val isDownloadedPlaylist = (data is LocalPlaylistEntity && (data.id == -999L || data.id == -998L)) ||
                 (data is PlaylistEntity && data.id == com.sonique.common.LOCAL_PLAYLIST_ID_DOWNLOADED) ||
-                (thumb == "sonique://downloaded_songs_thumbnail")
+                (thumb == "sonique://downloaded_songs_thumbnail") ||
+                (thumb == "sonique://cached_songs_thumbnail")
             val placeholderPainter = when {
                 isDownloadedPlaylist -> painterDownloadedSongsThumbnail(
                     title = when (data) {

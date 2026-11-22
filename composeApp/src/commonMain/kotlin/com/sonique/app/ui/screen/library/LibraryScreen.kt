@@ -263,6 +263,20 @@ fun LibraryScreen(
         onScrolling(scrollingUp)
     }
 
+    val handleLocalPlaylistClick: (Long) -> Unit = { id ->
+        if (id == -999L) {
+            activePlaylistId = LOCAL_PLAYLIST_ID_DOWNLOADED
+            activeIsYourYouTubePlaylist = false
+            activeSubScreen = LibrarySubScreen.PLAYLIST_DETAILS
+        } else if (id == -998L) {
+            activeDynamicType = "cached"
+            activeSubScreen = LibrarySubScreen.DYNAMIC_PLAYLIST
+        } else {
+            activeLocalPlaylistId = id
+            activeSubScreen = LibrarySubScreen.LOCAL_PLAYLIST_DETAILS
+        }
+    }
+
     Box(
         modifier = Modifier.fillMaxSize().then(
             when (activeSubScreen) {
@@ -310,10 +324,7 @@ fun LibraryScreen(
                                                         isLoading = listCanvasSong is LocalResource.Loading,
                                                     ),
                                                 navController = navController,
-                                                onLocalPlaylistClick = { id ->
-                                                    activeLocalPlaylistId = id
-                                                    activeSubScreen = LibrarySubScreen.LOCAL_PLAYLIST_DETAILS
-                                                },
+                                                onLocalPlaylistClick = handleLocalPlaylistClick,
                                                 onAlbumClick = { id -> activeBrowseId = id; activeSubScreen = LibrarySubScreen.ALBUM_DETAILS },
                                                 onArtistClick = { id -> activeChannelId = id; activeSubScreen = LibrarySubScreen.ARTIST_DETAILS },
                                                 onPlaylistClick = { id, isYt -> activePlaylistId = id; activeIsYourYouTubePlaylist = isYt; activeSubScreen = LibrarySubScreen.PLAYLIST_DETAILS }
@@ -541,16 +552,7 @@ fun LibraryScreen(
                                                      isLoading = currentPlaylistData is LocalResource.Loading,
                                                  ),
                                                  navController = navController,
-                                                 onLocalPlaylistClick = { id ->
-                                                     if (id == -999L) {
-                                                         activePlaylistId = LOCAL_PLAYLIST_ID_DOWNLOADED
-                                                         activeIsYourYouTubePlaylist = false
-                                                         activeSubScreen = LibrarySubScreen.PLAYLIST_DETAILS
-                                                     } else {
-                                                         activeLocalPlaylistId = id
-                                                         activeSubScreen = LibrarySubScreen.LOCAL_PLAYLIST_DETAILS
-                                                     }
-                                                 },
+                                                 onLocalPlaylistClick = handleLocalPlaylistClick,
                                                  onAlbumClick = { id -> activeBrowseId = id; activeSubScreen = LibrarySubScreen.ALBUM_DETAILS },
                                                  onArtistClick = { id -> activeChannelId = id; activeSubScreen = LibrarySubScreen.ARTIST_DETAILS },
                                                  onPlaylistClick = { id, isYt -> activePlaylistId = id; activeIsYourYouTubePlaylist = isYt; activeSubScreen = LibrarySubScreen.PLAYLIST_DETAILS }
@@ -627,10 +629,7 @@ fun LibraryScreen(
                                                     isLoading = recentlyAdded is LocalResource.Loading,
                                                 ),
                                             navController = navController,
-                                            onLocalPlaylistClick = { id ->
-                                                activeLocalPlaylistId = id
-                                                activeSubScreen = LibrarySubScreen.LOCAL_PLAYLIST_DETAILS
-                                            },
+                                            onLocalPlaylistClick = handleLocalPlaylistClick,
                                             onAlbumClick = { id -> activeBrowseId = id; activeSubScreen = LibrarySubScreen.ALBUM_DETAILS },
                                             onArtistClick = { id -> activeChannelId = id; activeSubScreen = LibrarySubScreen.ARTIST_DETAILS },
                                             onPlaylistClick = { id, isYt -> activePlaylistId = id; activeIsYourYouTubePlaylist = isYt; activeSubScreen = LibrarySubScreen.PLAYLIST_DETAILS }
@@ -712,7 +711,7 @@ fun LibraryScreen(
                                     createNewPlaylist = if (selectedPlaylistTab == 1) { { showCreateDialogTab = true } } else null,
                                     onBack = { viewModel.setCurrentScreen(LibraryChipType.YOUR_LIBRARY) },
                                     onScrolling = handleScrolling,
-                                    onLocalPlaylistClick = { id -> activeLocalPlaylistId = id; activeSubScreen = LibrarySubScreen.LOCAL_PLAYLIST_DETAILS },
+                                    onLocalPlaylistClick = handleLocalPlaylistClick,
                                     onAlbumClick = { id -> activeBrowseId = id; activeSubScreen = LibrarySubScreen.ALBUM_DETAILS },
                                     onArtistClick = { id -> activeChannelId = id; activeSubScreen = LibrarySubScreen.ARTIST_DETAILS },
                                     onPlaylistClick = { id, isYt -> activePlaylistId = id; activeIsYourYouTubePlaylist = isYt; activeSubScreen = LibrarySubScreen.PLAYLIST_DETAILS },
@@ -777,10 +776,7 @@ fun LibraryScreen(
                                     createNewPlaylist = {
                                         showAddSheet = true
                                     },
-                                    onLocalPlaylistClick = { id ->
-                                        activeLocalPlaylistId = id
-                                        activeSubScreen = LibrarySubScreen.LOCAL_PLAYLIST_DETAILS
-                                    },
+                                    onLocalPlaylistClick = handleLocalPlaylistClick,
                                     onAlbumClick = { id -> activeBrowseId = id; activeSubScreen = LibrarySubScreen.ALBUM_DETAILS },
                                     onArtistClick = { id -> activeChannelId = id; activeSubScreen = LibrarySubScreen.ARTIST_DETAILS },
                                     onPlaylistClick = { id, isYt -> activePlaylistId = id; activeIsYourYouTubePlaylist = isYt; activeSubScreen = LibrarySubScreen.PLAYLIST_DETAILS }
@@ -828,10 +824,7 @@ fun LibraryScreen(
                                     title = Res.string.downloaded_playlists,
                                     onBack = { viewModel.setCurrentScreen(LibraryChipType.YOUR_LIBRARY) },
                                     onScrolling = handleScrolling,
-                                    onLocalPlaylistClick = { id ->
-                                        activeLocalPlaylistId = id
-                                        activeSubScreen = LibrarySubScreen.LOCAL_PLAYLIST_DETAILS
-                                    },
+                                    onLocalPlaylistClick = handleLocalPlaylistClick,
                                     onAlbumClick = { id -> activeBrowseId = id; activeSubScreen = LibrarySubScreen.ALBUM_DETAILS },
                                     onArtistClick = { id -> activeChannelId = id; activeSubScreen = LibrarySubScreen.ARTIST_DETAILS },
                                     onPlaylistClick = { id, isYt -> activePlaylistId = id; activeIsYourYouTubePlaylist = isYt; activeSubScreen = LibrarySubScreen.PLAYLIST_DETAILS }

@@ -522,5 +522,8 @@
     <string name="liked_songs_count_single">1 song</string>
     <string name="play_liked_songs">Play liked songs</string>
     <string name="shuffle_liked_songs">Shuffle liked songs</string>
+    <string name="cached_songs">Cached Songs</string>
+    <string name="no_cached_songs">No cached songs found</string>
+    <string name="cached_songs_desc">Songs stored automatically in your playback cache</string>
 </resources>
 

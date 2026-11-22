@@ -17,6 +17,7 @@ import com.sonique.domain.mediaservice.handler.QueueData
 import com.sonique.domain.repository.ArtistRepository
 import com.sonique.domain.repository.SongRepository
 import com.sonique.domain.utils.Resource
+import com.sonique.domain.utils.toTrack
 import com.sonique.app.extension.toArtistScreenData
 import com.sonique.app.viewModel.ArtistScreenState.Error
 import com.sonique.app.viewModel.ArtistScreenState.Loading
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import sonique.composeapp.generated.resources.Res
+import sonique.composeapp.generated.resources.liked_songs
 import sonique.composeapp.generated.resources.radio
 import sonique.composeapp.generated.resources.shuffle
 
@@ -46,15 +48,52 @@ class ArtistViewModel(
     private val _artistScreenState: MutableStateFlow<ArtistScreenState> = MutableStateFlow(Loading)
     val artistScreenState: StateFlow<ArtistScreenState> = _artistScreenState
 
+    private var currentChannelId: String? = null
+    private var currentArtistTitle: String? = null
+    private var allLikedSongs: List<SongEntity> = emptyList()
+
+    private val _likedSongs: MutableStateFlow<List<SongEntity>> = MutableStateFlow(emptyList())
+    val likedSongs: StateFlow<List<SongEntity>> = _likedSongs
+
+    init {
+        viewModelScope.launch {
+            songRepository.getLikedSongs().collect { songs ->
+                allLikedSongs = songs
+                filterLikedSongs()
+            }
+        }
+    }
+
+    private fun filterLikedSongs() {
+        val chId = currentChannelId
+        val title = currentArtistTitle
+        if (chId == null && title == null) {
+            _likedSongs.value = emptyList()
+            return
+        }
+        _likedSongs.value = allLikedSongs.filter { song ->
+            val matchId = chId != null && song.artistId?.contains(chId) == true
+            val matchName = title != null && song.artistName?.any {
+                it.equals(title, ignoreCase = true)
+            } == true
+            matchId || matchName
+        }
+    }
+
     fun browseArtist(channelId: String) {
         _artistScreenState.value = Loading
         _canvasUrl.value = null
         _followed.value = false
+        currentChannelId = channelId
+        currentArtistTitle = null
+        filterLikedSongs()
         viewModelScope.launch {
             artistRepository.getArtistData(channelId).collect { browse ->
                 val data = browse.data
                 when (browse) {
                     is Resource.Success if (data != null) -> {
+                        currentArtistTitle = data.name
+                        filterLikedSongs()
                         data.channelId?.let { channelId ->
                             insertArtist(
                                 ArtistEntity(
@@ -178,6 +217,52 @@ class ArtistViewModel(
                     }
                 }
             }
+        }
+    }
+
+    fun playLikedSongs(startIndex: Int = 0) {
+        val songs = _likedSongs.value
+        if (songs.isEmpty() || startIndex !in songs.indices) return
+        viewModelScope.launch {
+            val artistName = currentArtistTitle ?: (artistScreenState.value as? Success)?.data?.title.orEmpty()
+            val tracks = songs.map { it.toTrack() }
+            val targetTrack = tracks[startIndex]
+            val likedSongsTitle = getString(Res.string.liked_songs)
+            val playlistTitle = if (artistName.isNotBlank()) "$artistName - $likedSongsTitle" else likedSongsTitle
+            setQueueData(
+                QueueData.Data(
+                    listTracks = ArrayList(tracks),
+                    firstPlayedTrack = targetTrack,
+                    playlistId = "LIKED_ARTIST_${currentChannelId ?: artistName}",
+                    playlistName = playlistTitle,
+                    playlistType = PlaylistType.PLAYLIST,
+                    continuation = null,
+                ),
+            )
+            loadMediaItem(targetTrack, Config.PLAYLIST_CLICK, startIndex)
+        }
+    }
+
+    fun shuffleLikedSongs() {
+        val songs = _likedSongs.value
+        if (songs.isEmpty()) return
+        viewModelScope.launch {
+            val artistName = currentArtistTitle ?: (artistScreenState.value as? Success)?.data?.title.orEmpty()
+            val shuffledTracks = songs.shuffled().map { it.toTrack() }
+            val targetTrack = shuffledTracks.first()
+            val likedSongsTitle = getString(Res.string.liked_songs)
+            val playlistTitle = if (artistName.isNotBlank()) "$artistName - $likedSongsTitle" else likedSongsTitle
+            setQueueData(
+                QueueData.Data(
+                    listTracks = ArrayList(shuffledTracks),
+                    firstPlayedTrack = targetTrack,
+                    playlistId = "LIKED_ARTIST_SHUFFLE_${currentChannelId ?: artistName}",
+                    playlistName = playlistTitle,
+                    playlistType = PlaylistType.PLAYLIST,
+                    continuation = null,
+                ),
+            )
+            loadMediaItem(targetTrack, Config.PLAYLIST_CLICK, 0)
         }
     }
 }

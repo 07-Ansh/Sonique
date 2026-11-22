@@ -60,6 +60,8 @@ import com.sonique.domain.utils.toSongEntity
 import com.sonique.domain.utils.toTrack
 import com.sonique.app.expect.ui.MediaPlayerView
 import com.sonique.app.extension.rgbFactor
+import com.sonique.app.ui.component.ArtistLikedSongsBottomSheet
+import com.sonique.app.ui.component.ArtistLikedSongsCard
 import com.sonique.app.ui.component.CenterLoadingBox
 import com.sonique.app.ui.component.RippleIconButton
 import com.sonique.app.ui.component.DescriptionView
@@ -128,6 +130,10 @@ fun ArtistScreen(
     var showBottomSheet by remember {
         mutableStateOf(false)
     }
+    val likedSongs by viewModel.likedSongs.collectAsStateWithLifecycle()
+    var showLikedSongsSheet by remember {
+        mutableStateOf(false)
+    }
 
     LaunchedEffect(channelId) {
         if (channelId != artistScreenState.data.channelId) {
@@ -185,7 +191,25 @@ fun ArtistScreen(
                     },
                     lazyState = lazyState
                 ) {
-                            item {
+                    if (likedSongs.isNotEmpty()) {
+                        item(key = "artist_liked_songs_hub") {
+                            ArtistLikedSongsCard(
+                                artistThumbnailUrl = state.data.imageUrl,
+                                count = likedSongs.size,
+                                onPlayClick = {
+                                    viewModel.playLikedSongs()
+                                },
+                                onCardClick = {
+                                    showLikedSongsSheet = true
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    item {
                         if (state.data.popularSongs.isNotEmpty()) {
                             Text(
                                 text = stringResource(Res.string.popular),
@@ -524,6 +548,29 @@ fun ArtistScreen(
                         song = choosingTrack?.toSongEntity(),
                     )
                 }
+
+                ArtistLikedSongsBottomSheet(
+                    isBottomSheetVisible = showLikedSongsSheet,
+                    artistName = state.data.title.orEmpty(),
+                    likedSongs = likedSongs,
+                    playingTrack = playingTrack,
+                    onPlayTrack = { index ->
+                        viewModel.playLikedSongs(index)
+                    },
+                    onShuffle = {
+                        viewModel.shuffleLikedSongs()
+                    },
+                    onMoreClick = { track ->
+                        choosingTrack = track
+                        showBottomSheet = true
+                    },
+                    onAddToQueue = { track ->
+                        sharedViewModel.playNext(track)
+                    },
+                    onDismiss = {
+                        showLikedSongsSheet = false
+                    },
+                )
             }
 
             is ArtistScreenState.Error -> {

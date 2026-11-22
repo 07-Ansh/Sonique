@@ -518,5 +518,9 @@
     <string name="preferred_audio_language_message">Language code (e.g. en) for YouTube videos with multiple audio dub tracks. Leave empty for the original track.</string>
     <string name="original_audio">Original audio</string>
     <string name="invalid_language_code">Please enter a valid 2-letter language code or leave empty</string>
+    <string name="liked_songs_count">%1$d songs</string>
+    <string name="liked_songs_count_single">1 song</string>
+    <string name="play_liked_songs">Play liked songs</string>
+    <string name="shuffle_liked_songs">Shuffle liked songs</string>
 </resources>
 

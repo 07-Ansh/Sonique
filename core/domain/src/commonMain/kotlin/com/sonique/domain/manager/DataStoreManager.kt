@@ -312,6 +312,18 @@ interface DataStoreManager {
 
     suspend fun setBackupDownloaded(backupDownloaded: Boolean)
 
+    val smartDownloadsEnabled: Flow<String>
+
+    suspend fun setSmartDownloadsEnabled(enabled: String)
+
+    val smartDownloadsCount: Flow<Int>
+
+    suspend fun setSmartDownloadsCount(count: Int)
+
+    val smartDownloadsLastRun: Flow<Long>
+
+    suspend fun setSmartDownloadsLastRun(timestamp: Long)
+
     val enableLiquidGlass: Flow<String>
 
     suspend fun setEnableLiquidGlass(enable: Boolean)

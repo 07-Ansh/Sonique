@@ -24,6 +24,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.sonique.common.MERGING_DATA_TYPE
 import com.sonique.domain.data.entities.DownloadState
+import com.sonique.domain.data.entities.SongEntity
 import com.sonique.domain.extension.now
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.mediaservice.handler.DownloadHandler
@@ -165,6 +166,10 @@ internal class DownloadUtils(
                     context = context,
                     notificationHelper = downloadNotificationHelper,
                     nextNotificationId = MusicDownloadService.NOTIFICATION_ID + 1,
+                    scope = coroutineScope,
+                    isSmartDownload = { videoId ->
+                        songRepository.getSongById(videoId).lastOrNull()?.category == SongEntity.SMART_DOWNLOAD
+                    },
                 ),
             )
         }

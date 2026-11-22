@@ -63,6 +63,9 @@ import com.sonique.app.expect.preloadImage
 import com.sonique.app.expect.getDownloadFolderPath
 import com.sonique.app.expect.ui.toByteArray
 import com.sonique.app.getPlatform
+import com.sonique.app.expect.isOnUnmeteredNetwork
+import com.sonique.domain.extension.nowEpochMillis
+import kotlin.time.Duration.Companion.days
 import com.sonique.app.utils.VersionManager
 import com.sonique.app.viewModel.base.BaseViewModel
 import kotlinx.coroutines.Dispatchers
@@ -647,6 +650,7 @@ class SharedViewModel(
         checkAllDownloadingSongs()
         checkAllDownloadingPlaylists()
         checkAllDownloadingLocalPlaylists()
+        runSmartDownloadsIfDue()
         
         runWorker()
     }
@@ -1068,6 +1072,20 @@ class SharedViewModel(
                     )
                 }
             }
+        }
+    }
+
+    private fun runSmartDownloadsIfDue() {
+        if (getPlatform() != Platform.Android) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (dataStoreManager.smartDownloadsEnabled.first() != TRUE) return@launch
+            val nowMillis = nowEpochMillis()
+            val sinceLastRun = nowMillis - dataStoreManager.smartDownloadsLastRun.first()
+            if (sinceLastRun in 0 until 1.days.inWholeMilliseconds) return@launch
+            if (!isOnUnmeteredNetwork()) return@launch
+            val count = dataStoreManager.smartDownloadsCount.first()
+            songRepository.runSmartDownloads(count)
+            dataStoreManager.setSmartDownloadsLastRun(nowMillis)
         }
     }
 

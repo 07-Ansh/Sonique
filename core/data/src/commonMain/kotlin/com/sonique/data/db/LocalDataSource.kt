@@ -85,6 +85,16 @@ internal class LocalDataSource(
 
     suspend fun getSong(videoId: String) = databaseDao.getSong(videoId)
 
+    suspend fun getSongsByCategory(category: String) = databaseDao.getSongsByCategory(category)
+
+    suspend fun updateSongCategory(category: String?, videoId: String) = databaseDao.updateSongCategory(category, videoId)
+
+    suspend fun clearCategoryFromNotDownloaded(category: String) = databaseDao.clearCategoryFromNotDownloaded(category)
+
+    suspend fun clearCategoryFromClaimed(category: String) = databaseDao.clearCategoryFromClaimed(category)
+
+    suspend fun getTopPlayedSongsForSmartDownloads(limit: Int) = databaseDao.getTopPlayedSongsForSmartDownloads(limit)
+
     fun getSongAsFlow(videoId: String) = databaseDao.getSongAsFlow(videoId)
 
     suspend fun insertSong(song: SongEntity) = databaseDao.insertSong(song)

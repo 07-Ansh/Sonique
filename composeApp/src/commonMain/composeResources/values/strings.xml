@@ -525,5 +525,9 @@
     <string name="cached_songs">Cached Songs</string>
     <string name="no_cached_songs">No cached songs found</string>
     <string name="cached_songs_desc">Songs stored automatically in your playback cache</string>
+    <string name="smart_downloads">Smart Downloads</string>
+    <string name="smart_downloads_description">Automatically keep your most-played songs downloaded for offline listening over Wi-Fi</string>
+    <string name="smart_downloads_size">Download Limit</string>
+    <string name="smart_downloads_size_value">%d songs</string>
 </resources>
 

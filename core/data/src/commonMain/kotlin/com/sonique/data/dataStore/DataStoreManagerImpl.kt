@@ -1235,6 +1235,45 @@ internal class DataStoreManagerImpl(
         }
     }
 
+    override val smartDownloadsEnabled: Flow<String> =
+        settingsDataStore.data.map { preferences ->
+            preferences[SMART_DOWNLOADS_ENABLED] ?: FALSE
+        }
+
+    override suspend fun setSmartDownloadsEnabled(enabled: String) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[SMART_DOWNLOADS_ENABLED] = enabled
+            }
+        }
+    }
+
+    override val smartDownloadsCount: Flow<Int> =
+        settingsDataStore.data.map { preferences ->
+            preferences[SMART_DOWNLOADS_COUNT] ?: 25
+        }
+
+    override suspend fun setSmartDownloadsCount(count: Int) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[SMART_DOWNLOADS_COUNT] = count
+            }
+        }
+    }
+
+    override val smartDownloadsLastRun: Flow<Long> =
+        settingsDataStore.data.map { preferences ->
+            preferences[SMART_DOWNLOADS_LAST_RUN] ?: 0L
+        }
+
+    override suspend fun setSmartDownloadsLastRun(timestamp: Long) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[SMART_DOWNLOADS_LAST_RUN] = timestamp
+            }
+        }
+    }
+
     override val enableLiquidGlass: Flow<String>
         get() =
             settingsDataStore.data.map { preferences ->
@@ -1576,6 +1615,10 @@ internal class DataStoreManagerImpl(
 
 
         val BACKUP_DOWNLOADED = stringPreferencesKey("backup_downloaded")
+
+        val SMART_DOWNLOADS_ENABLED = stringPreferencesKey("smart_downloads_enabled")
+        val SMART_DOWNLOADS_COUNT = intPreferencesKey("smart_downloads_count")
+        val SMART_DOWNLOADS_LAST_RUN = longPreferencesKey("smart_downloads_last_run")
 
         val LIQUID_GLASS = stringPreferencesKey("liquid_glass")
         val PAGE_TRANSITIONS = stringPreferencesKey("page_transitions")

@@ -262,6 +262,30 @@ interface DatabaseDao {
     @Query("SELECT * FROM song WHERE totalPlayTime > 1 ORDER BY totalPlayTime DESC LIMIT 50")
     fun getMostPlayedSongs(): Flow<List<SongEntity>>
 
+    @Query("SELECT * FROM song WHERE category = :category ORDER BY downloadedAt IS NULL, downloadedAt ASC")
+    suspend fun getSongsByCategory(category: String): List<SongEntity>
+
+    @Query("UPDATE song SET category = :category WHERE videoId = :videoId")
+    suspend fun updateSongCategory(
+        category: String?,
+        videoId: String,
+    ): Int
+
+    @Query("UPDATE song SET category = NULL WHERE category = :category AND downloadState = 0")
+    suspend fun clearCategoryFromNotDownloaded(category: String): Int
+
+    @Query(
+        "UPDATE song SET category = NULL WHERE category = :category AND (" +
+            "liked = 1" +
+            " OR EXISTS (SELECT 1 FROM pair_song_local_playlist p JOIN local_playlist l ON l.id = p.playlistId WHERE p.songId = song.videoId AND l.downloadState = 3)" +
+            " OR EXISTS (SELECT 1 FROM album a WHERE a.downloadState = 3 AND a.tracks LIKE '%' || '\"' || replace(replace(replace(song.videoId, '\\', '\\\\'), '_', '\\_'), '%', '\\%') || '\"' || '%' ESCAPE '\\')" +
+            " OR EXISTS (SELECT 1 FROM playlist pl WHERE pl.downloadState = 3 AND pl.tracks LIKE '%' || '\"' || replace(replace(replace(song.videoId, '\\', '\\\\'), '_', '\\_'), '%', '\\%') || '\"' || '%' ESCAPE '\\'))",
+    )
+    suspend fun clearCategoryFromClaimed(category: String): Int
+
+    @Query("SELECT * FROM song WHERE totalPlayTime > 0 ORDER BY totalPlayTime DESC, inLibrary DESC LIMIT :limit")
+    suspend fun getTopPlayedSongsForSmartDownloads(limit: Int): List<SongEntity>
+
     // Your library cards: a count and the newest artwork per collection, as Flows so a like, a
     // follow or a finished download shows on the card straight away.
     @Query("SELECT COUNT(*) FROM song WHERE liked = 1")

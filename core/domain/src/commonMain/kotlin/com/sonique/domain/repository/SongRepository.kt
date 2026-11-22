@@ -64,6 +64,10 @@ interface SongRepository {
 
     fun getMostPlayedSongs(): Flow<List<SongEntity>>
 
+    suspend fun runSmartDownloads(count: Int): Int
+
+    suspend fun clearSmartDownloads()
+
     suspend fun updateDownloadState(
         videoId: String,
         downloadState: Int,

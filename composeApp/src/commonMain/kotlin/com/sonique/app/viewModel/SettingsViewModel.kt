@@ -215,6 +215,12 @@ class SettingsViewModel(
     private var _ambienceMode: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val ambienceMode: StateFlow<Boolean> = _ambienceMode
 
+    private val _smartDownloadsEnabled = MutableStateFlow<Boolean>(false)
+    val smartDownloadsEnabled: StateFlow<Boolean> = _smartDownloadsEnabled
+
+    private val _smartDownloadsCount = MutableStateFlow<Int>(25)
+    val smartDownloadsCount: StateFlow<Int> = _smartDownloadsCount
+
     private var _enableLiquidGlass: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val enableLiquidGlass: StateFlow<Boolean> = _enableLiquidGlass
 
@@ -294,6 +300,7 @@ class SettingsViewModel(
         getSpotifyLyrics()
         getSpotifyCanvas()
         getAmbienceMode()
+        getSmartDownloads()
 
     }
 
@@ -307,6 +314,7 @@ class SettingsViewModel(
         getDownloadedCacheSize()
         getPlayerCacheLimit()
         getDownloadQuality()
+        getSmartDownloads()
 
         getSendBackToGoogle()
         getNormalizeVolume()
@@ -384,6 +392,34 @@ class SettingsViewModel(
                 }
             }
             getDownloadQuality()
+        }
+    }
+
+    private fun getSmartDownloads() {
+        viewModelScope.launch {
+            dataStoreManager.smartDownloadsEnabled.collect { enabled ->
+                _smartDownloadsEnabled.value = enabled == DataStoreManager.TRUE
+            }
+        }
+        viewModelScope.launch {
+            dataStoreManager.smartDownloadsCount.collect { count ->
+                _smartDownloadsCount.value = count
+            }
+        }
+    }
+
+    fun setSmartDownloadsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            dataStoreManager.setSmartDownloadsEnabled(if (enabled) DataStoreManager.TRUE else DataStoreManager.FALSE)
+            if (!enabled) {
+                songRepository.clearSmartDownloads()
+            }
+        }
+    }
+
+    fun setSmartDownloadsCount(count: Int) {
+        viewModelScope.launch {
+            dataStoreManager.setSmartDownloadsCount(count)
         }
     }
 

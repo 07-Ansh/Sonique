@@ -25,8 +25,15 @@ internal class QueueOrder<T>(private val random: Random = Random.Default) {
     }
 
     fun add(item: T) {
+        val newIndex = entries.size
         entries += item
-        rebuildShuffle()
+        if (currentIndex < 0) {
+            currentIndex = 0
+        }
+        if (shuffleEnabled) {
+            order.add(newIndex)
+            rebuildPositions()
+        }
     }
 
     fun insert(index: Int, item: T) {
@@ -72,14 +79,18 @@ internal class QueueOrder<T>(private val random: Random = Random.Default) {
     fun timeline(): List<T> = if (shuffleEnabled) order.map { entries[it] } else entries.toList()
     fun originalIndex(position: Int): Int = if (shuffleEnabled) order.getOrNull(position) ?: -1 else position.takeIf { it in entries.indices } ?: -1
     private fun position(): Int = if (shuffleEnabled) positions.getOrNull(currentIndex) ?: -1 else currentIndex
-    fun hasNext(): Boolean = currentIndex in entries.indices && (repeatMode != 0 || position() < entries.lastIndex)
-    fun hasPrevious(): Boolean = currentIndex in entries.indices && (repeatMode != 0 || position() > 0)
-    fun nextIndex(): Int = adjacent(1)
-    fun previousIndex(): Int = adjacent(-1)
+    fun hasNext(ignoreRepeatOne: Boolean = false): Boolean =
+        currentIndex in entries.indices && (repeatMode == 2 || (repeatMode == 1 && !ignoreRepeatOne) || position() < entries.lastIndex)
 
-    private fun adjacent(step: Int): Int {
+    fun hasPrevious(ignoreRepeatOne: Boolean = false): Boolean =
+        currentIndex in entries.indices && (repeatMode == 2 || (repeatMode == 1 && !ignoreRepeatOne) || position() > 0)
+
+    fun nextIndex(ignoreRepeatOne: Boolean = false): Int = adjacent(1, ignoreRepeatOne)
+    fun previousIndex(ignoreRepeatOne: Boolean = false): Int = adjacent(-1, ignoreRepeatOne)
+
+    private fun adjacent(step: Int, ignoreRepeatOne: Boolean = false): Int {
         if (currentIndex !in entries.indices) return -1
-        if (repeatMode == 1) return currentIndex
+        if (repeatMode == 1 && !ignoreRepeatOne) return currentIndex
         var next = position() + step
         if (repeatMode == 2) next = (next + entries.size) % entries.size
         if (next !in entries.indices) return currentIndex

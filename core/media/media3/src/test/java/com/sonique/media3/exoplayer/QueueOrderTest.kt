@@ -90,4 +90,22 @@ class QueueOrderTest {
         queue.repeatMode = 2
         assertEquals((0..2).map(queue::originalIndex), queue.upcomingIndices(10))
     }
+
+    @Test fun manualSkipBypassesRepeatOne() {
+        val queue = queue().apply { currentIndex = 1; repeatMode = 1 }
+        // Default repeat one returns currentIndex
+        assertEquals(1, queue.nextIndex())
+        assertEquals(1, queue.previousIndex())
+        // Explicit manual skip advances past repeat one
+        assertEquals(2, queue.nextIndex(ignoreRepeatOne = true))
+        assertEquals(0, queue.previousIndex(ignoreRepeatOne = true))
+    }
+
+    @Test fun addPreservesExistingShuffleOrder() {
+        val queue = queue().apply { currentIndex = 1; shuffleEnabled = true }
+        val before = queue.timeline()
+        queue.add("appended")
+        assertEquals(before + "appended", queue.timeline())
+        assertEquals("appended", queue.timeline().last())
+    }
 }

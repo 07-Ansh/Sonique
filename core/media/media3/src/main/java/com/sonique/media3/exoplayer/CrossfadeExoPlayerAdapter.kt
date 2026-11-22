@@ -20,6 +20,8 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import com.sonique.domain.data.player.AudioEffects
+import com.sonique.domain.data.player.EightDEffect
+import com.sonique.domain.data.player.EightDOrbit
 import com.sonique.domain.data.player.GenericMediaItem
 import com.sonique.domain.data.player.GenericPlaybackParameters
 import com.sonique.domain.data.player.PlayerConstants
@@ -36,6 +38,9 @@ import com.sonique.media3.audio.BiquadFilter
 import com.sonique.media3.audio.CrossfadeFilterAudioProcessor
 import com.sonique.media3.audio.ConvolutionReverbAudioProcessor
 import com.sonique.media3.audio.EchoAudioProcessor
+import com.sonique.media3.audio.EightDAudioProcessor
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import com.sonique.media3.exoplayer.CrossfadeExoPlayerAdapter.Companion.SPEED_PITCH_STEP
 import com.sonique.media3.service.mediasourcefactory.MergingMediaSourceFactory
 import kotlinx.coroutines.CancellationException
@@ -132,6 +137,9 @@ internal class CrossfadeExoPlayerAdapter(
 
     @Volatile
     private var internalAudioEffects: AudioEffects = AudioEffects.NONE
+
+    private val eightDOrbit = EightDOrbit()
+    override val eightDAvailable: StateFlow<Boolean> = MutableStateFlow(true)
 
     @Volatile
     private var cachedPosition = 0L
@@ -341,6 +349,7 @@ internal class CrossfadeExoPlayerAdapter(
         val crossfadeFilter = CrossfadeFilterAudioProcessor()
         val echo = EchoAudioProcessor { internalAudioEffects }
         val reverb = ConvolutionReverbAudioProcessor { internalAudioEffects }
+        val eightD = EightDAudioProcessor(eightDOrbit)
 
         val perPlayerRenderers =
             object : DefaultRenderersFactory(context) {
@@ -355,7 +364,7 @@ internal class CrossfadeExoPlayerAdapter(
                         .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
                         .setAudioProcessorChain(
                             DefaultAudioSink.DefaultAudioProcessorChain(
-                                arrayOf(echo, reverb, crossfadeFilter),
+                                arrayOf(echo, reverb, crossfadeFilter, eightD),
                                 SilenceSkippingAudioProcessor(
                                     2_000_000,
                                     (20_000 / 2_000_000).toFloat(),
@@ -398,6 +407,16 @@ internal class CrossfadeExoPlayerAdapter(
 
         player.playbackParameters = PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
         player.skipSilenceEnabled = internalSkipSilence
+        player.addListener(
+            object : Player.Listener {
+                override fun onPlayWhenReadyChanged(
+                    playWhenReady: Boolean,
+                    reason: Int,
+                ) {
+                    if (playWhenReady) eightD.markStarted()
+                }
+            },
+        )
         return PlayerWithFilter(player, crossfadeFilter)
     }
 
@@ -478,6 +497,10 @@ internal class CrossfadeExoPlayerAdapter(
 
     override fun setAudioEffects(effects: AudioEffects) {
         internalAudioEffects = effects
+    }
+
+    override fun setEightD(effect: EightDEffect?) {
+        eightDOrbit.setEffect(effect)
     }
 
     private var pendingStartPosition: Long? = null
@@ -917,6 +940,7 @@ internal class CrossfadeExoPlayerAdapter(
 
 
     override fun release() {
+        eightDOrbit.setPlaying(false)
         currentLoadJob?.cancel()
         precacheJob?.cancel()
         positionUpdateJob?.cancel()
@@ -959,6 +983,7 @@ internal class CrossfadeExoPlayerAdapter(
 
         val oldState = internalState
         internalState = newState
+        eightDOrbit.setPlaying(newState == InternalState.PLAYING)
 
         Logger.d(TAG, "State: $oldState -> $newState (playWhenReady=$internalPlayWhenReady)")
 

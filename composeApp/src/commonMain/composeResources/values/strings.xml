@@ -395,6 +395,12 @@
     <string name="audio_delay_description">Echo the sound with a repeating delay</string>
     <string name="audio_reverb">Reverb</string>
     <string name="audio_reverb_description">Place the music in a room, hall or plate</string>
+    <string name="audio_eight_d">8D Audio</string>
+    <string name="audio_eight_d_description">Rotate music around your head using binaural acoustic modeling (best with headphones)</string>
+    <string name="eight_d_direction">Orbit Direction</string>
+    <string name="eight_d_left_to_right">Clockwise</string>
+    <string name="eight_d_right_to_left">Counter-Clockwise</string>
+    <string name="eight_d_period">Orbit Period</string>
     <string name="effect_time">Time</string>
     <string name="effect_feedback">Feedback</string>
     <string name="effect_mix">Mix</string>

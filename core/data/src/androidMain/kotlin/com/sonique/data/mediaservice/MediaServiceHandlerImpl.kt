@@ -34,6 +34,8 @@ import com.sonique.domain.data.model.searchResult.songs.Thumbnail
 import com.sonique.domain.data.model.streams.YouTubeWatchEndpoint
 import com.sonique.domain.data.player.AudioEffects
 import com.sonique.domain.data.player.DelayEffect
+import com.sonique.domain.data.player.EightDDirection
+import com.sonique.domain.data.player.EightDEffect
 import com.sonique.domain.data.player.GenericCommandButton
 import com.sonique.domain.data.player.GenericMediaItem
 import com.sonique.domain.data.player.GenericMediaMetadata
@@ -389,6 +391,20 @@ internal class MediaServiceHandlerImpl(
                     else -> Unit
                 }
             }
+        }
+
+        coroutineScope.launch {
+            combine(
+                dataStoreManager.eightDEnabled,
+                dataStoreManager.eightDDirection,
+                dataStoreManager.eightDPeriodSeconds,
+            ) { enabled, direction, seconds ->
+                if (enabled == TRUE) {
+                    EightDEffect(EightDDirection.fromStored(direction), seconds).normalized()
+                } else {
+                    null
+                }
+            }.distinctUntilChanged().collect { player.setEightD(it) }
         }
     }
 

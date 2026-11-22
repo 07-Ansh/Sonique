@@ -17,6 +17,7 @@ import com.sonique.app.getPlatform
 import com.sonique.app.ui.component.Material3SettingsGroup
 import com.sonique.app.ui.component.Material3SettingsItem
 import com.sonique.app.ui.screen.home.DelaySection
+import com.sonique.app.ui.screen.home.EightDSection
 import com.sonique.app.ui.screen.home.ReverbSection
 import com.sonique.app.viewModel.SettingAlertState
 import com.sonique.app.viewModel.SettingsViewModel
@@ -47,6 +48,8 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
     val skipSilent by skipSilentFlow.collectAsStateWithLifecycle(initialValue = false)
     val delayEnabled by viewModel.delayEnabled.collectAsStateWithLifecycle()
     val reverbEnabled by viewModel.reverbEnabled.collectAsStateWithLifecycle()
+    val eightDEnabled by viewModel.eightDEnabled.collectAsStateWithLifecycle()
+    val eightDAvailable by viewModel.eightDAvailable.collectAsStateWithLifecycle()
     val crossfadeDuration by viewModel.crossfadeDuration.collectAsStateWithLifecycle()
     val crossfadeEnabled by viewModel.crossfadeEnabled.collectAsStateWithLifecycle()
     val crossfadeDjMode by viewModel.crossfadeDjMode.collectAsStateWithLifecycle()
@@ -176,6 +179,17 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
                             onCheckedChange = { viewModel.setReverbEnabled(it) }
                         )
                     )
+                    if (eightDAvailable) {
+                        add(
+                            Material3SettingsItem(
+                                title = { Text(stringResource(Res.string.audio_eight_d)) },
+                                description = { Text(stringResource(Res.string.audio_eight_d_description)) },
+                                isSwitch = true,
+                                checked = eightDEnabled,
+                                onCheckedChange = { viewModel.setEightDEnabled(it) }
+                            )
+                        )
+                    }
                     if (getPlatform() == Platform.Android) {
                         add(
                             Material3SettingsItem(
@@ -202,6 +216,12 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
         item {
             AnimatedVisibility(visible = reverbEnabled) {
                 ReverbSection(viewModel)
+            }
+        }
+
+        item {
+            AnimatedVisibility(visible = eightDEnabled && eightDAvailable) {
+                EightDSection(viewModel)
             }
         }
 

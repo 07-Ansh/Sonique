@@ -1,6 +1,7 @@
 package com.sonique.domain.manager
 
 import com.sonique.domain.data.model.network.ProxyConfiguration
+import com.sonique.domain.data.player.EightDDirection
 import com.sonique.domain.data.player.ReverbPreset
 import kotlinx.coroutines.flow.Flow
 
@@ -373,6 +374,15 @@ interface DataStoreManager {
 
     val reverbMix: Flow<Float>
     suspend fun setReverbMix(mix: Float)
+
+    val eightDEnabled: Flow<String>
+    suspend fun setEightDEnabled(enabled: Boolean)
+
+    val eightDDirection: Flow<String>
+    suspend fun setEightDDirection(direction: EightDDirection)
+
+    val eightDPeriodSeconds: Flow<Float>
+    suspend fun setEightDPeriodSeconds(seconds: Float)
 
     val lyricsOffsetMs: Flow<Int>
     suspend fun setLyricsOffsetMs(offsetMs: Int)

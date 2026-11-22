@@ -12,6 +12,8 @@ import com.sonique.common.SELECTED_LANGUAGE
 import com.sonique.common.SUPPORTED_LANGUAGE
 import com.sonique.common.SponsorBlockType
 import com.sonique.domain.data.model.network.ProxyConfiguration
+import com.sonique.domain.data.player.EightDDirection
+import com.sonique.domain.data.player.EightDEffect
 import com.sonique.domain.data.player.ReverbPreset
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.manager.PlaybackSettings
@@ -1503,6 +1505,45 @@ internal class DataStoreManagerImpl(
         }
     }
 
+    override val eightDEnabled: Flow<String> =
+        settingsDataStore.data.map { preferences ->
+            preferences[EIGHT_D_ENABLED] ?: FALSE
+        }
+
+    override suspend fun setEightDEnabled(enabled: Boolean) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[EIGHT_D_ENABLED] = if (enabled) TRUE else FALSE
+            }
+        }
+    }
+
+    override val eightDDirection: Flow<String> =
+        settingsDataStore.data.map { preferences ->
+            EightDDirection.fromStored(preferences[EIGHT_D_DIRECTION].orEmpty()).name
+        }
+
+    override suspend fun setEightDDirection(direction: EightDDirection) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[EIGHT_D_DIRECTION] = direction.name
+            }
+        }
+    }
+
+    override val eightDPeriodSeconds: Flow<Float> =
+        settingsDataStore.data.map { preferences ->
+            preferences[EIGHT_D_PERIOD_SECONDS]?.toFloatOrNull() ?: EightDEffect.DEFAULT_PERIOD_SECONDS
+        }
+
+    override suspend fun setEightDPeriodSeconds(seconds: Float) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[EIGHT_D_PERIOD_SECONDS] = EightDEffect.normalizePeriod(seconds).toString()
+            }
+        }
+    }
+
     override val lyricsOffsetMs: Flow<Int> =
         settingsDataStore.data.map { preferences ->
             preferences[LYRICS_OFFSET] ?: 0
@@ -1639,6 +1680,9 @@ internal class DataStoreManagerImpl(
         val REVERB_ENABLED = stringPreferencesKey("reverb_enabled")
         val REVERB_PRESET = stringPreferencesKey("reverb_preset")
         val REVERB_MIX = stringPreferencesKey("reverb_mix")
+        val EIGHT_D_ENABLED = stringPreferencesKey("eight_d_enabled")
+        val EIGHT_D_DIRECTION = stringPreferencesKey("eight_d_direction")
+        val EIGHT_D_PERIOD_SECONDS = stringPreferencesKey("eight_d_period_seconds")
         val LYRICS_OFFSET = intPreferencesKey("lyrics_offset")
         val ROMANIZATION_LANGUAGES = stringPreferencesKey("romanization_languages")
         val USE_AI_TRANSLATION = stringPreferencesKey("use_ai_translation")

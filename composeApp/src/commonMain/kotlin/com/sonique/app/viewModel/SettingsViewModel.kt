@@ -11,6 +11,8 @@ import com.sonique.common.SELECTED_LANGUAGE
 import com.sonique.common.VIDEO_QUALITY
 import com.sonique.domain.data.entities.DownloadState
 import com.sonique.domain.data.entities.GoogleAccountEntity
+import com.sonique.domain.data.player.EightDDirection
+import com.sonique.domain.data.player.EightDEffect
 import com.sonique.domain.data.player.ReverbPreset
 import com.sonique.domain.extension.toNetScapeString
 import com.sonique.domain.manager.DataStoreManager
@@ -1397,6 +1399,17 @@ class SettingsViewModel(
     private var _reverbMix: MutableStateFlow<Float> = MutableStateFlow(DEFAULT_REVERB_MIX)
     val reverbMix: StateFlow<Float> = _reverbMix
 
+    private var _eightDEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val eightDEnabled: StateFlow<Boolean> = _eightDEnabled
+
+    private var _eightDDirection: MutableStateFlow<EightDDirection> = MutableStateFlow(EightDDirection.LEFT_TO_RIGHT)
+    val eightDDirection: StateFlow<EightDDirection> = _eightDDirection
+
+    private var _eightDPeriodSeconds: MutableStateFlow<Float> = MutableStateFlow(EightDEffect.DEFAULT_PERIOD_SECONDS)
+    val eightDPeriodSeconds: StateFlow<Float> = _eightDPeriodSeconds
+
+    val eightDAvailable: StateFlow<Boolean> = mediaPlayerHandler.player.eightDAvailable
+
     private var audioEffectCollectorsStarted = false
 
     fun getAudioEffects() {
@@ -1414,6 +1427,9 @@ class SettingsViewModel(
                 }
             }
             launch { dataStoreManager.reverbMix.collect { _reverbMix.emit(it) } }
+            launch { dataStoreManager.eightDEnabled.collect { _eightDEnabled.emit(it == DataStoreManager.TRUE) } }
+            launch { dataStoreManager.eightDDirection.collect { _eightDDirection.emit(EightDDirection.fromStored(it)) } }
+            launch { dataStoreManager.eightDPeriodSeconds.collect { _eightDPeriodSeconds.emit(it) } }
         }
     }
 
@@ -1443,6 +1459,18 @@ class SettingsViewModel(
 
     fun setReverbMix(mix: Float) {
         viewModelScope.launch { dataStoreManager.setReverbMix(mix) }
+    }
+
+    fun setEightDEnabled(enabled: Boolean) {
+        viewModelScope.launch { dataStoreManager.setEightDEnabled(enabled) }
+    }
+
+    fun setEightDDirection(direction: EightDDirection) {
+        viewModelScope.launch { dataStoreManager.setEightDDirection(direction) }
+    }
+
+    fun setEightDPeriodSeconds(seconds: Float) {
+        viewModelScope.launch { dataStoreManager.setEightDPeriodSeconds(seconds) }
     }
 
     fun applyDelayPreset(

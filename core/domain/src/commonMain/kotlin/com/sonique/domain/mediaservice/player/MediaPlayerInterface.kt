@@ -1,8 +1,11 @@
 package com.sonique.domain.mediaservice.player
 
 import com.sonique.domain.data.player.AudioEffects
+import com.sonique.domain.data.player.EightDEffect
 import com.sonique.domain.data.player.GenericMediaItem
 import com.sonique.domain.data.player.GenericPlaybackParameters
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
  
 interface MediaPlayerInterface {
@@ -91,6 +94,11 @@ interface MediaPlayerInterface {
     var skipSilenceEnabled: Boolean
 
     fun setAudioEffects(effects: AudioEffects) = Unit
+
+    fun setEightD(effect: EightDEffect?) = Unit
+
+    val eightDAvailable: StateFlow<Boolean>
+        get() = MutableStateFlow(false)
 
     var albumTrackIds: Set<String>
         get() = emptySet()

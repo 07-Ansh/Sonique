@@ -298,6 +298,14 @@ interface DataStoreManager {
 
     suspend fun setYoutubeSubtitleLanguage(language: String)
 
+    /**
+     * Language code (e.g. "en") of the audio track to prefer on videos that ship several — dubbed
+     * podcasts and creator videos. Empty means the original authentic track.
+     */
+    val preferredAudioLanguage: Flow<String>
+
+    suspend fun setPreferredAudioLanguage(language: String)
+
 
 
     val backupDownloaded: Flow<String>

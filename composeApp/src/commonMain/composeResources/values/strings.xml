@@ -514,5 +514,9 @@
     <string name="lt_waiting_approval">Waiting for the host</string>
     <string name="lt_waiting_approval_desc">They need to let you in. If the code is wrong you will get an error instead.</string>
     <string name="lt_cancel_join">Cancel</string>
+    <string name="preferred_audio_language">Preferred audio language</string>
+    <string name="preferred_audio_language_message">Language code (e.g. en) for YouTube videos with multiple audio dub tracks. Leave empty for the original track.</string>
+    <string name="original_audio">Original audio</string>
+    <string name="invalid_language_code">Please enter a valid 2-letter language code or leave empty</string>
 </resources>
 

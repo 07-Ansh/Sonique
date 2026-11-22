@@ -117,7 +117,11 @@ internal class StreamRepositoryImpl(
                 }
             // 134, 136, 137
             youTube
-                .player(videoId, noLogIn = muxed)
+                .player(
+                    videoId,
+                    noLogIn = muxed,
+                    preferredAudioLanguage = dataStoreManager.preferredAudioLanguage.first(),
+                )
                 .onSuccess { data ->
                     val response = data.second
                     if (data.third == MediaType.Song) {

@@ -34,6 +34,7 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
     val coroutineScope = rememberCoroutineScope()
     val quality by viewModel.quality.collectAsStateWithLifecycle()
     val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
+    val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsStateWithLifecycle()
 
     val normalizeVolumeFlow = remember(viewModel.normalizeVolume) {
         viewModel.normalizeVolume.map { it == TRUE }
@@ -98,6 +99,32 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
                                         ),
                                         confirm = getString(Res.string.change) to { state ->
                                             state.selectOne?.getSelected()?.let { viewModel.setDownloadQuality(it) }
+                                        },
+                                        dismiss = getString(Res.string.cancel),
+                                    )
+                                )
+                            }
+                        }
+                    ),
+                    Material3SettingsItem(
+                        title = { Text(stringResource(Res.string.preferred_audio_language)) },
+                        description = { Text(preferredAudioLanguage.ifEmpty { stringResource(Res.string.original_audio) }) },
+                        onClick = {
+                            coroutineScope.launch {
+                                val invalidCodeMsg = getString(Res.string.invalid_language_code)
+                                viewModel.setAlertData(
+                                    SettingAlertState(
+                                        title = getString(Res.string.preferred_audio_language),
+                                        textField = SettingAlertState.TextFieldData(
+                                            label = getString(Res.string.preferred_audio_language),
+                                            value = preferredAudioLanguage,
+                                            verifyCodeBlock = {
+                                                (it.isEmpty() || it.trim().length == 2) to invalidCodeMsg
+                                            },
+                                        ),
+                                        message = getString(Res.string.preferred_audio_language_message),
+                                        confirm = getString(Res.string.change) to { state ->
+                                            viewModel.setPreferredAudioLanguage(state.textField?.value ?: "")
                                         },
                                         dismiss = getString(Res.string.cancel),
                                     )

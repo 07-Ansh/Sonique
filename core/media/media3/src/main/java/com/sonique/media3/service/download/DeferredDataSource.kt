@@ -22,15 +22,16 @@ internal class DeferredDataSource(private val create: suspend () -> DataSource) 
 
     override fun open(dataSpec: DataSpec): Long {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Data source initialization must run on a Media3 worker" }
-        try {
-            val source = delegate ?: runBlocking { create() }.also {
-                delegate = it
-                listeners.forEach(it::addTransferListener)
+        val source =
+            try {
+                delegate ?: runBlocking { create() }.also {
+                    delegate = it
+                    listeners.forEach(it::addTransferListener)
+                }
+            } catch (e: Exception) {
+                throw IOException("Playback resources unavailable; retry after checking settings", e)
             }
-            return source.open(dataSpec)
-        } catch (e: Exception) {
-            throw IOException("Playback resources unavailable; retry after checking settings", e)
-        }
+        return source.open(dataSpec)
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int = checkNotNull(delegate).read(buffer, offset, length)

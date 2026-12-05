@@ -760,9 +760,8 @@ class LocalPlaylistViewModel(
                     if (currentQueue?.data?.playlistId == playlistId &&
                         index in 0 until mediaPlayerHandler.player.mediaItemCount
                     ) {
-                        mediaPlayerHandler.player.seekTo(index, 0)
-                        mediaPlayerHandler.player.prepare()
                         mediaPlayerHandler.player.playWhenReady = true
+                        mediaPlayerHandler.player.seekTo(index, 0)
                         return@launch
                     }
 

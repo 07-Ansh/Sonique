@@ -40,6 +40,10 @@ interface MediaPlayerInterface {
 
     fun addMediaItem(mediaItem: GenericMediaItem)
 
+    fun addMediaItems(mediaItems: List<GenericMediaItem>) {
+        mediaItems.forEach { addMediaItem(it) }
+    }
+
     fun addMediaItem(
         index: Int,
         mediaItem: GenericMediaItem,

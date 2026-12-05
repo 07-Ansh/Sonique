@@ -70,6 +70,7 @@ import com.sonique.app.utils.VersionManager
 import com.sonique.app.viewModel.base.BaseViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
@@ -856,25 +857,26 @@ class SharedViewModel(
         index: Int? = null,
     ) {
         viewModelScope.launch {
-            quality = dataStoreManager.quality.first()
-            mediaPlayerHandler.clearMediaItems()
-            songRepository.insertSong(track.toSongEntity()).firstOrNull()?.let {
-                songRepository
-                    .getSongById(track.videoId)
-                    .firstOrNull()
-                    ?.let { songEntity ->
-                        Logger.w("Check like", "loadMediaItemFromTrack ${songEntity.liked}")
-                        _liked.value = songEntity.liked
-                    }
-            }
-            track.durationSeconds?.let {
-                songRepository.updateDurationSeconds(
-                    it,
-                    track.videoId,
-                )
-            }
-            withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Main.immediate) {
                 mediaPlayerHandler.addMediaItem(track.toGenericMediaItem(), playWhenReady = type != RECOVER_TRACK_QUEUE)
+            }
+            launch(Dispatchers.IO) {
+                quality = dataStoreManager.quality.first()
+                songRepository.insertSong(track.toSongEntity()).firstOrNull()?.let {
+                    songRepository
+                        .getSongById(track.videoId)
+                        .firstOrNull()
+                        ?.let { songEntity ->
+                            Logger.w("Check like", "loadMediaItemFromTrack ${songEntity.liked}")
+                            _liked.value = songEntity.liked
+                        }
+                }
+                track.durationSeconds?.let {
+                    songRepository.updateDurationSeconds(
+                        it,
+                        track.videoId,
+                    )
+                }
             }
 
             when (type) {

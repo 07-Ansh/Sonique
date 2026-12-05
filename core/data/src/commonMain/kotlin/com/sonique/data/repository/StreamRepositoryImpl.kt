@@ -16,6 +16,7 @@ import com.sonique.domain.extension.now
 import com.sonique.domain.extension.plusSeconds
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.repository.StreamRepository
+import com.sonique.domain.repository.buildPlaybackUrl
 import com.sonique.domain.utils.Resource
 import com.sonique.kotlinytmusicscraper.YouTube
 import com.sonique.kotlinytmusicscraper.models.MediaType
@@ -241,35 +242,15 @@ internal class StreamRepositoryImpl(
                     )
 
                     // Emit URL immediately so ExoPlayer starts buffering without waiting for AutoMix metadata
-                    if (data.first != null) {
-                        emit(
-                            if (muxed) {
-                                response.streamingData?.hlsManifestUrl
-                            } else {
-                                format?.url?.let { url ->
-                                    if (youTube.isManifestUrl(url)) {
-                                        url.plus("&cpn=${data.first}")
-                                    } else {
-                                        url.plus("&cpn=${data.first}&range=0-${format.contentLength ?: 10000000}")
-                                    }
-                                }
-                            },
-                        )
-                    } else {
-                        emit(
-                            if (muxed) {
-                                response.streamingData?.hlsManifestUrl
-                            } else {
-                                format?.url?.let { url ->
-                                    if (youTube.isManifestUrl(url)) {
-                                        url
-                                    } else {
-                                        url.plus("&range=0-${format.contentLength ?: 10000000}")
-                                    }
-                                }
-                            },
-                        )
-                    }
+                    emit(
+                        if (muxed) {
+                            response.streamingData?.hlsManifestUrl
+                        } else {
+                            format?.url?.let { url ->
+                                buildPlaybackUrl(url, data.first, youTube.isManifestUrl(url))
+                            }
+                        },
+                    )
 
                     // Fetch AutoMix metadata in the background only when Auto crossfade is active and not yet cached
                     val autoMixOn =

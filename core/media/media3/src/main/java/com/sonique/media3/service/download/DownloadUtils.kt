@@ -2,8 +2,10 @@ package com.sonique.media3.service.download
 
 import android.os.Looper
 import androidx.media3.datasource.DataSource
+import com.sonique.media3.datasource.GoogleVideoChunkedDataSource
 import com.sonique.media3.di.PlaybackResourceProvider
 import com.sonique.media3.di.PlaybackResources
+import com.sonique.media3.di.resolvePlaybackStreamUri
 import android.content.Context
 import java.util.concurrent.TimeUnit
 import androidx.core.net.toUri
@@ -69,13 +71,15 @@ internal class DownloadUtils(
                 .Factory()
                 .setCache(ready.cache)
                 .setUpstreamDataSourceFactory(
-                    OkHttpDataSource.Factory(
-                        OkHttpClient
-                            .Builder()
-                            .proxy(ready.proxy)
-                            .connectTimeout(30, TimeUnit.SECONDS)
-                            .readTimeout(30, TimeUnit.SECONDS)
-                            .build(),
+                    GoogleVideoChunkedDataSource.Factory(
+                        OkHttpDataSource.Factory(
+                            OkHttpClient
+                                .Builder()
+                                .proxy(ready.proxy)
+                                .connectTimeout(30, TimeUnit.SECONDS)
+                                .readTimeout(30, TimeUnit.SECONDS)
+                                .build(),
+                        ),
                     ),
                 ),
         ) { dataSpec ->
@@ -86,58 +90,17 @@ internal class DownloadUtils(
             var resolved = false
             check(Looper.myLooper() != Looper.getMainLooper()) { "Download resolution requires a Media3 worker" }
             runBlocking(Dispatchers.IO) {
-                if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
-                    val id = mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
-                    streamRepository.getNewFormat(id).lastOrNull()?.let {
-                        val videoUrl = it.videoUrl
-                        if (videoUrl != null && it.expiredTime > now()) {
-                            Logger.d("Stream", videoUrl)
-                            Logger.w("Stream", "Video from format")
-                            val is403Url = streamRepository.is403Url(videoUrl).firstOrNull() != false
-                            if (!is403Url) {
-                                dataSpecReturn = dataSpec.withUri(videoUrl.toUri())
-                                resolved = true
-                                return@runBlocking
-                            }
-                        }
-                    }
-                    streamRepository
-                        .getStream(
-                            dataStoreManager,
-                            id,
-                            isDownloading = true,
-                            true,
-                        ).lastOrNull()
-                        ?.let {
-                            dataSpecReturn = dataSpec.withUri(it.toUri())
-                            resolved = true
-                        }
-                } else {
-                    streamRepository.getNewFormat(mediaId).firstOrNull()?.let {
-                        val audioUrl = it.audioUrl
-                        if (audioUrl != null && it.expiredTime > now()) {
-                            Logger.d("Stream", audioUrl)
-                            Logger.w("Stream", "Audio from format")
-                            val is403Url = streamRepository.is403Url(audioUrl).firstOrNull() != false
-                            if (!is403Url) {
-                                dataSpecReturn = dataSpec.withUri(audioUrl.toUri())
-                                resolved = true
-                                return@runBlocking
-                            }
-                        }
-                    }
-                    val streamUrl = streamRepository
-                        .getStream(
-                            dataStoreManager,
-                            mediaId,
-                            isDownloading = true,
-                            isVideo = false,
-                        ).firstOrNull()
-                    
-                    if (streamUrl != null) {
-                        dataSpecReturn = dataSpec.withUri(streamUrl.toUri())
-                        resolved = true
-                    }
+                val isVideo = mediaId.contains(MERGING_DATA_TYPE.VIDEO)
+                val videoId = mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
+                resolvePlaybackStreamUri(
+                    videoId = videoId,
+                    isVideo = isVideo,
+                    isDownloading = true,
+                    dataStoreManager = dataStoreManager,
+                    streamRepository = streamRepository,
+                )?.let { resolvedUrl ->
+                    dataSpecReturn = dataSpec.withUri(resolvedUrl.toUri())
+                    resolved = true
                 }
             }
             if (!resolved) {

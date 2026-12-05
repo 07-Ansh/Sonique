@@ -13,34 +13,38 @@ import java.net.Proxy
 
 internal fun List<Pair<Int, String>>.hasRequiredItags(): Boolean {
     val itags = this.mapTo(HashSet()) { it.first }
-    val hasAudio = ITAG.AUDIO.any { it in itags }
-    val hasVideo = ITAG.VIDEO.any { it in itags }
-    return hasAudio && hasVideo
+    return ITAG.AUDIO.any { it in itags }
 }
 
 private val streamHealthCheckClient: OkHttpClient by lazy {
     OkHttpClient
         .Builder()
+        .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 }
 
 /**
- * Pick one random URL whose itag belongs to [ITAG.AUDIO] or [ITAG.VIDEO] and HEAD it. Returns true
- * only when the response code is in the 200..299 range. We only health-check those URLs because
- * they are the ones the player will actually use; lower-quality extras can stay unverified.
+ * Health-checks the preferred audio URL (or video URL if audio is absent) with a bounded HEAD
+ * request so broken or cipher-mismatched extractions fall through quickly without rejecting healthy
+ * audio streams because an unrelated video stream failed.
  */
 internal fun List<Pair<Int, String>>.headCheckRandomStream(): Boolean {
-    val required = ITAG.AUDIO + ITAG.VIDEO
-    val candidate = this.filter { it.first in required }.randomOrNull() ?: return false
+    val candidate =
+        this.firstOrNull { it.first in ITAG.AUDIO }
+            ?: this.firstOrNull { it.first in ITAG.VIDEO }
+            ?: return false
     return runCatching {
         val request =
             okhttp3.Request
                 .Builder()
                 .head()
+                .header("User-Agent", YouTubeClient.USER_AGENT_WEB)
                 .url(candidate.second)
                 .build()
         streamHealthCheckClient.newCall(request).execute().use { response ->
-            response.code in 200..299
+            response.code in 200..399
         }
     }.getOrDefault(false)
 }

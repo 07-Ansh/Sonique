@@ -654,6 +654,12 @@ internal class MediaServiceHandlerImpl(
         updateNextPreviousTrackAvailability()
     }
 
+    private fun addMediaItemsBatch(mediaItems: List<GenericMediaItem>) {
+        if (mediaItems.isEmpty()) return
+        player.addMediaItems(mediaItems)
+        updateNextPreviousTrackAvailability()
+    }
+
     private fun moveMediaItem(
         fromIndex: Int,
         newIndex: Int,
@@ -974,10 +980,8 @@ internal class MediaServiceHandlerImpl(
         playWhenReady: Boolean,
     ) {
         supersedeRestoration()
-        player.clearMediaItems()
-        player.setMediaItem(mediaItem)
-        player.prepare()
         player.playWhenReady = playWhenReady
+        player.setMediaItem(mediaItem)
     }
 
     override fun clearMediaItems() {
@@ -1031,17 +1035,14 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun addMediaItemList(mediaItemList: List<GenericMediaItem>) {
-        for (mediaItem in mediaItemList) {
-            addMediaItemNotSet(mediaItem)
-        }
+        addMediaItemsBatch(mediaItemList)
     }
 
     override fun playMediaItemInMediaSource(index: Int) {
         supersedeRestoration()
         val i = if (player.shuffleModeEnabled) player.getUnshuffledIndex(index) else index
-        player.seekTo(i, 0)
-        player.prepare()
         player.playWhenReady = true
+        player.seekTo(i, 0)
     }
 
     override fun currentSongIndex(): Int = player.currentMediaItemIndex
@@ -1532,7 +1533,20 @@ internal class MediaServiceHandlerImpl(
                 queueState = QueueData.StateSource.STATE_INITIALIZING,
             )
         }
-        val catalogMetadata: ArrayList<Track> = arrayListOf()
+        val catalogMetadata = ArrayList<Track>(listTrack.size)
+        val batchMediaItems = ArrayList<GenericMediaItem>(listTrack.size)
+        val resolvedArtists =
+            withContext(Dispatchers.IO) {
+                listTrack.map { track ->
+                    if (!track.artists.isNullOrEmpty()) {
+                        track.artists.toListName().connectArtists()
+                    } else {
+                        runCatching {
+                            songRepository.getSongById(track.videoId).firstOrNull()?.artistName?.connectArtists()?.takeIf { it.isNotBlank() }
+                        }.getOrNull() ?: "Various Artists"
+                    }
+                }
+            }
         for (i in 0 until listTrack.size) {
             val track = listTrack[i]
             val thumbUrl =
@@ -1540,19 +1554,13 @@ internal class MediaServiceHandlerImpl(
                     ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg")
                     .toHighResThumbnailUrl()
             val isSong = !isVideoThumbnailUrl(thumbUrl)
-            val resolvedArtist: String = if (!track.artists.isNullOrEmpty()) {
-                track.artists.toListName().connectArtists()
-            } else {
-                runCatching {
-                    songRepository.getSongById(track.videoId).firstOrNull()?.artistName?.connectArtists()?.takeIf { it.isNotBlank() }
-                }.getOrNull() ?: "Various Artists"
-            }
+            val resolvedArtist = resolvedArtists[i]
             val finalTrack = if (track.artists.isNullOrEmpty()) {
                 track.copy(artists = listOf(Artist("", resolvedArtist)))
             } else {
                 track
             }
-            addMediaItemNotSet(
+            batchMediaItems.add(
                 GenericMediaItem(
                     mediaId = track.videoId,
                     uri = track.videoId,
@@ -1568,11 +1576,8 @@ internal class MediaServiceHandlerImpl(
                 ),
             )
             catalogMetadata.add(finalTrack)
-            Logger.d(
-                "MusicSource",
-                "updateCatalog: ${track.title}, ${catalogMetadata.size}",
-            )
         }
+        addMediaItemsBatch(batchMediaItems)
         if (!player.playWhenReady && isAddToQueue) {
             player.playWhenReady = false
         }
@@ -1598,9 +1603,22 @@ internal class MediaServiceHandlerImpl(
         val tempQueue: ArrayList<Track> = arrayListOf()
         tempQueue.addAll(queueData.value.data.listTracks)
         val current = if (index != null) tempQueue.getOrNull(index) else null
-        val catalogMetadata: ArrayList<Track> = arrayListOf()
+        val catalogMetadata = ArrayList<Track>(tempQueue.size)
+        val batchMediaItems = ArrayList<GenericMediaItem>(tempQueue.size)
         Logger.w("SimpleMediaServiceHandler", "Catalog size: ${tempQueue.size}")
         Logger.w("SimpleMediaServiceHandler", "Skip index: $index")
+        val resolvedArtists =
+            withContext(Dispatchers.IO) {
+                tempQueue.map { track ->
+                    if (!track.artists.isNullOrEmpty()) {
+                        track.artists.toListName().connectArtists()
+                    } else {
+                        runCatching {
+                            songRepository.getSongById(track.videoId).firstOrNull()?.artistName?.connectArtists()?.takeIf { it.isNotBlank() }
+                        }.getOrNull() ?: "Various Artists"
+                    }
+                }
+            }
         for (i in tempQueue.indices) {
             val track = tempQueue[i]
             val thumbUrl =
@@ -1608,13 +1626,7 @@ internal class MediaServiceHandlerImpl(
                     ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg")
                     .toHighResThumbnailUrl()
             val isSong = !isVideoThumbnailUrl(thumbUrl)
-            val resolvedArtist: String = if (!track.artists.isNullOrEmpty()) {
-                track.artists.toListName().connectArtists()
-            } else {
-                runCatching {
-                    songRepository.getSongById(track.videoId).firstOrNull()?.artistName?.connectArtists()?.takeIf { it.isNotBlank() }
-                }.getOrNull() ?: "Various Artists"
-            }
+            val resolvedArtist = resolvedArtists[i]
             val finalTrack = if (track.artists.isNullOrEmpty()) {
                 track.copy(artists = listOf(Artist("", resolvedArtist)))
             } else {
@@ -1622,7 +1634,7 @@ internal class MediaServiceHandlerImpl(
             }
 
             if (track != current) {
-                val mediaItem =
+                batchMediaItems.add(
                     GenericMediaItem(
                         mediaId = track.videoId,
                         uri = track.videoId,
@@ -1635,12 +1647,12 @@ internal class MediaServiceHandlerImpl(
                                 description = if (isSong) MERGING_DATA_TYPE.SONG else MERGING_DATA_TYPE.VIDEO,
                             ),
                         customCacheKey = track.videoId,
-                    )
-                addMediaItemNotSet(mediaItem)
+                    ),
+                )
             }
             catalogMetadata.add(finalTrack)
-            Logger.d("MusicSource", "updateCatalog: ${track.title}, ${catalogMetadata.size}")
         }
+        addMediaItemsBatch(batchMediaItems)
         _queueData.update {
             it.copy(
                 data = it.data.copy(listTracks = catalogMetadata),
@@ -1765,22 +1777,23 @@ internal class MediaServiceHandlerImpl(
             showToast(ToastType.ExplicitContent)
             return
         }
-        try {
-            songRepository.insertSong(track.toSongEntity()).firstOrNull()?.let {
-                Logger.d(TAG, "Inserted song: ${track.title}")
-            }
-        } catch (e: Exception) {
-            Logger.e(TAG, "Failed to insert song into DB: ${e.message}")
-        }
-        clearMediaItems()
-        track.durationSeconds?.let {
-            try {
-                songRepository.updateDurationSeconds(it, track.videoId)
-            } catch (e: Exception) {
-                Logger.e(TAG, "Failed to update duration: ${e::class.simpleName}")
-            }
-        }
         addMediaItem(track.toGenericMediaItem(), playWhenReady = type != RECOVER_TRACK_QUEUE)
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                songRepository.insertSong(track.toSongEntity()).firstOrNull()?.let {
+                    Logger.d(TAG, "Inserted song: ${track.title}")
+                }
+            } catch (e: Exception) {
+                Logger.e(TAG, "Failed to insert song into DB: ${e.message}")
+            }
+            track.durationSeconds?.let {
+                try {
+                    songRepository.updateDurationSeconds(it, track.videoId)
+                } catch (e: Exception) {
+                    Logger.e(TAG, "Failed to update duration: ${e::class.simpleName}")
+                }
+            }
+        }
         when (type) {
             SONG_CLICK, VIDEO_CLICK, SHARE -> {
                 getRelated(track.videoId)

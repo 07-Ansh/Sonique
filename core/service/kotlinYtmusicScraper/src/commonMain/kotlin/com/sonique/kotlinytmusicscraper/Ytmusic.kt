@@ -37,6 +37,8 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.contentnegotiation.exclude
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.HttpRedirect
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.logging.DEFAULT
 import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logging
@@ -147,6 +149,11 @@ class Ytmusic {
                         Logger.w("Auth", "YouTube: ${request.url.host}${request.url.encodedPath} answered ${status.value}")
                     }
                 }
+            }
+            install(HttpTimeout) {
+                requestTimeoutMillis = 15_000L
+                connectTimeoutMillis = 8_000L
+                socketTimeoutMillis = 10_000L
             }
             install(HttpRedirect) {
                 checkHttpMethod = false
@@ -903,9 +910,16 @@ class Ytmusic {
 
     suspend fun is403Url(url: String): Boolean {
         return try {
-            return httpClient.head(url).status.value in 400..499
+            httpClient
+                .head(url) {
+                    timeout {
+                        requestTimeoutMillis = 3_000L
+                        connectTimeoutMillis = 3_000L
+                        socketTimeoutMillis = 3_000L
+                    }
+                }.status.value in 400..499
         } catch (e: Exception) {
-            com.sonique.logger.Logger.e("Ytmusic", "Operation failed", e)
+            Logger.w(TAG, "is403Url check failed (${e::class.simpleName})")
             true
         }
     }

@@ -218,9 +218,8 @@ class AlbumViewModel(
             if (currentQueue?.data?.playlistId == playlistId &&
                 effectiveIndex in 0 until mediaPlayerHandler.player.mediaItemCount
             ) {
-                mediaPlayerHandler.player.seekTo(effectiveIndex, 0)
-                mediaPlayerHandler.player.prepare()
                 mediaPlayerHandler.player.playWhenReady = true
+                mediaPlayerHandler.player.seekTo(effectiveIndex, 0)
                 return@launch
             }
 

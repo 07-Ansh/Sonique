@@ -63,7 +63,9 @@ import com.sonique.domain.repository.PlaylistRepository
 import com.sonique.domain.repository.SearchRepository
 import com.sonique.domain.repository.SongRepository
 import com.sonique.domain.repository.StreamRepository
+import com.sonique.domain.repository.buildPlaybackUrl
 import com.sonique.logger.Logger
+import com.sonique.media3.datasource.GoogleVideoChunkedDataSource
 import com.sonique.media3.exoplayer.CrossfadeExoPlayerAdapter
 import com.sonique.media3.extension.isFullyCached
 import com.sonique.media3.repository.CacheRepositoryImpl
@@ -129,6 +131,12 @@ private val mediaServiceModule =
                         Proxy(if (it.type == DataStoreManager.ProxyType.PROXY_TYPE_HTTP) Proxy.Type.HTTP else Proxy.Type.SOCKS,
                             java.net.InetSocketAddress(it.host, it.port))
                     }
+                    val watchVideoEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
+                    scope.launch(Dispatchers.IO) {
+                        preferences.watchVideoInsteadOfPlayingAudio.collect { value ->
+                            watchVideoEnabled.set(value == DataStoreManager.Values.TRUE)
+                        }
+                    }
                     val dataSource = provideResolvingDataSourceFactory(
                         provideCacheDataSource(downloadCache, cache, context, proxy), downloadCache, cache, preferences, streams, scope,
                     )
@@ -145,6 +153,7 @@ private val mediaServiceModule =
                             liveStreamMediaSourceFactory = liveMediaSourceFactory,
                             context = context,
                             downloadCache = downloadCache,
+                            isWatchVideoEnabled = { watchVideoEnabled.get() },
                         ),
                         proxy,
                         dataSource,
@@ -275,59 +284,18 @@ internal fun provideResolvingDataSourceFactory(
         var resolved = false
         check(Looper.myLooper() != Looper.getMainLooper()) { "Stream resolution requires a Media3 worker" }
         runBlocking(Dispatchers.IO) {
-            if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
-                val id = videoId
-                streamRepository.getNewFormat(id).lastOrNull()?.let {
-                    val videoUrl = it.videoUrl
-                    if (videoUrl != null && it.expiredTime > now()) {
-                        Logger.d("Stream", "Video from cached format")
-                        val is403Url = streamRepository.is403Url(videoUrl).firstOrNull() != false
-                        Logger.d("Stream", "is 403 $is403Url")
-                        if (!is403Url) {
-                            dataSpecReturn = dataSpec.withUri(videoUrl.toUri())
-                            resolved = true
-                            return@runBlocking
-                        }
-                    }
-                }
-                streamRepository
-                    .getStream(
-                        dataStoreManager,
-                        id,
-                        isDownloading = false,
-                        isVideo = true,
-                    ).lastOrNull()
-                    ?.let {
-                        Logger.d("Stream", "Video")
-                        dataSpecReturn = dataSpec.withUri(it.toUri())
-                        resolved = true
-                    }
-            } else {
-                streamRepository.getNewFormat(mediaId).lastOrNull()?.let {
-                    val audioUrl = it.audioUrl
-                    if (audioUrl != null && it.expiredTime > now()) {
-                        Logger.d("Stream", "Audio from cached format")
-                        val is403Url = streamRepository.is403Url(audioUrl).firstOrNull() != false
-                        Logger.d("Stream", "is 403 $is403Url")
-                        if (!is403Url) {
-                            dataSpecReturn = dataSpec.withUri(audioUrl.toUri())
-                            resolved = true
-                            return@runBlocking
-                        }
-                    }
-                }
-                streamRepository
-                    .getStream(
-                        dataStoreManager,
-                        mediaId,
-                        isDownloading = false,
-                        isVideo = false,
-                    ).lastOrNull()
-                    ?.let {
-                        Logger.d("Stream", "Audio")
-                        dataSpecReturn = dataSpec.withUri(it.toUri())
-                        resolved = true
-                    }
+            val isVideo = mediaId.contains(MERGING_DATA_TYPE.VIDEO)
+            val resolvedUri =
+                resolvePlaybackStreamUri(
+                    videoId = videoId,
+                    isVideo = isVideo,
+                    isDownloading = false,
+                    dataStoreManager = dataStoreManager,
+                    streamRepository = streamRepository,
+                )
+            if (resolvedUri != null) {
+                dataSpecReturn = dataSpec.withUri(resolvedUri.toUri())
+                resolved = true
             }
         }
         if (LiveStreamRegistry.isLive(videoId)) throw LiveStreamDetectedException(videoId)
@@ -337,6 +305,37 @@ internal fun provideResolvingDataSourceFactory(
         }
         return@Factory dataSpecReturn
     }
+}
+
+internal suspend fun resolvePlaybackStreamUri(
+    videoId: String,
+    isVideo: Boolean,
+    isDownloading: Boolean,
+    dataStoreManager: DataStoreManager,
+    streamRepository: StreamRepository,
+): String? {
+    streamRepository.getNewFormat(videoId).lastOrNull()?.let { format ->
+        val rawUrl = if (isVideo) format.videoUrl else format.audioUrl
+        if (rawUrl != null && format.expiredTime > now()) {
+            val playbackUrl = buildPlaybackUrl(rawUrl, format.cpn)
+            Logger.d("Stream", if (isVideo) "Video from cached format" else "Audio from cached format")
+            val is403Url = streamRepository.is403Url(playbackUrl).firstOrNull() != false
+            Logger.d("Stream", "is 403 $is403Url")
+            if (!is403Url) {
+                return playbackUrl
+            }
+        }
+    }
+    return streamRepository
+        .getStream(
+            dataStoreManager,
+            videoId,
+            isDownloading = isDownloading,
+            isVideo = isVideo,
+        ).lastOrNull()
+        ?.also {
+            Logger.d("Stream", if (isVideo) "Video" else "Audio")
+        }
 }
 
 @UnstableApi
@@ -386,32 +385,34 @@ internal fun provideHttpDataSourceFactory(
 ): DataSource.Factory =
     DefaultDataSource.Factory(
         context,
-        OkHttpDataSource.Factory(
-            OkHttpClient
-                .Builder()
-                .proxy(proxy)
-                .addInterceptor { chain ->
-                    val request = chain.request()
-                    val started = System.nanoTime()
-                    try {
-                        chain.proceed(request).also { response ->
-                            Logger.d("PlaybackHttp", "${request.method} ${request.url.host} status=${response.code} durationMs=${(System.nanoTime() - started) / 1_000_000}")
+        GoogleVideoChunkedDataSource.Factory(
+            OkHttpDataSource.Factory(
+                OkHttpClient
+                    .Builder()
+                    .proxy(proxy)
+                    .addInterceptor { chain ->
+                        val request = chain.request()
+                        val started = System.nanoTime()
+                        try {
+                            chain.proceed(request).also { response ->
+                                Logger.d("PlaybackHttp", "${request.method} ${request.url.host} status=${response.code} durationMs=${(System.nanoTime() - started) / 1_000_000}")
+                            }
+                        } catch (e: java.io.IOException) {
+                            Logger.e("PlaybackHttp", "${request.method} ${request.url.host} failed", e)
+                            throw e
                         }
-                    } catch (e: java.io.IOException) {
-                        Logger.e("PlaybackHttp", "${request.method} ${request.url.host} failed", e)
-                        throw e
                     }
-                }
-                .addInterceptor(
-                    HttpLoggingInterceptor().apply {
-                        level = HttpLoggingInterceptor.Level.NONE
-                    },
-                // Bound stalled I/O below without limiting the lifetime of an active stream.
-                ).callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
-                .connectTimeout(30.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
-                .readTimeout(30.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
-                .writeTimeout(30.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
-                .build(),
+                    .addInterceptor(
+                        HttpLoggingInterceptor().apply {
+                            level = HttpLoggingInterceptor.Level.NONE
+                        },
+                    // Bound stalled I/O below without limiting the lifetime of an active stream.
+                    ).callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .connectTimeout(30.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .readTimeout(30.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .writeTimeout(30.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .build(),
+            ),
         ),
     )
 

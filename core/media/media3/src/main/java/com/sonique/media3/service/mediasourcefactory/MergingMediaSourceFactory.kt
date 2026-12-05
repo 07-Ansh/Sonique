@@ -28,6 +28,7 @@ internal class MergingMediaSourceFactory(
     private val liveStreamMediaSourceFactory: MediaSource.Factory? = null,
     private val context: Context? = null,
     private val downloadCache: Cache? = null,
+    private val isWatchVideoEnabled: (() -> Boolean)? = null,
 ) : MediaSource.Factory {
     override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
         defaultMediaSourceFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
@@ -55,9 +56,12 @@ internal class MergingMediaSourceFactory(
             )
         }
         val getVideo =
-            runBlocking(Dispatchers.IO) {
-                dataStoreManager.watchVideoInsteadOfPlayingAudio.first()
-            } == DataStoreManager.Values.TRUE
+            isWatchVideoEnabled?.invoke()
+                ?: (
+                    runBlocking(Dispatchers.IO) {
+                        dataStoreManager.watchVideoInsteadOfPlayingAudio.first()
+                    } == DataStoreManager.Values.TRUE
+                )
         if (mediaItem.mediaMetadata.description == MERGING_DATA_TYPE.VIDEO && getVideo && !isVideoUnreachable(mediaItem.mediaId)) {
             val videoItem =
                 mediaItem

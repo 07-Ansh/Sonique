@@ -667,6 +667,15 @@ interface DatabaseDao {
         positionList: List<Int>,
     ): List<PairSongLocalPlaylist>
 
+    @Query("SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId AND id IN (:rowIds)")
+    suspend fun getPlaylistPairSongByRowIds(
+        playlistId: Long,
+        rowIds: List<Int>,
+    ): List<PairSongLocalPlaylist>
+
+    @Query("SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId ORDER BY position ASC")
+    suspend fun getAllPlaylistPairSongByPosition(playlistId: Long): List<PairSongLocalPlaylist>
+
     @Query(
         "SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId ORDER BY position " +
             "ASC LIMIT 50 OFFSET :offset",

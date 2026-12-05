@@ -79,6 +79,8 @@ data class PlayerResponse(
         val authorAvatar: String?,
         val authorSubCount: String?,
         val lengthSeconds: String,
+        // True only while the broadcast is on air; finished recordings with isLiveContent=true play normally.
+        val isLive: Boolean? = null,
         val musicVideoType: String?,
         val viewCount: String?,
         val thumbnail: Thumbnails,

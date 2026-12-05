@@ -6,6 +6,8 @@ import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.session.CommandButton
 import androidx.media3.session.SessionCommand
 import com.sonique.common.MEDIA_CUSTOM_COMMAND
@@ -107,6 +109,15 @@ fun List<Track>.toMediaItems(): List<MediaItem> {
         listMediaItem.add(item.toMediaItem())
     }
     return listMediaItem
+}
+
+@UnstableApi
+fun Cache.isFullyCached(
+    key: String,
+    position: Long,
+): Boolean {
+    val total = ContentMetadata.getContentLength(getContentMetadata(key))
+    return total > 0L && position < total && isCached(key, 0L, total)
 }
 
 @UnstableApi

@@ -16,4 +16,7 @@ expect class Extractor() {
     ): DownloadProgress
 
     fun newPipePlayer(videoId: String): List<Pair<Int, String>>
+
+    /** Returns the live HLS playlist URL when broadcasting live, or null if unavailable. */
+    fun liveHlsUrl(videoId: String): String?
 }

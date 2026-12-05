@@ -147,10 +147,15 @@ internal class CommonRepositoryImpl(
             resetSpotifyToken.join()
         }
 
-        coroutineScope.launch {
-            withContext(Dispatchers.IO) {
-                youTube.updateYtdlp()
-            }
+        coroutineScope.launch(Dispatchers.IO) {
+            youTube
+                .getTidalRemoteConfig()
+                .onSuccess { config ->
+                    config.tidalClientId?.takeIf { it.isNotBlank() }?.let { youTube.tidalClientId = it }
+                    config.tidalClientSecret?.takeIf { it.isNotBlank() }?.let { youTube.tidalClientSecret = it }
+                }.onFailure {
+                    Logger.w("RemoteConfig", "Tidal remote config fetch failed: ${it.message}")
+                }
         }
     }
 

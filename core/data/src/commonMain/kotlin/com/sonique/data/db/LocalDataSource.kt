@@ -387,6 +387,14 @@ internal class LocalDataSource(
         listPosition: List<Int>,
     ) = databaseDao.getPlaylistPairSongByListPosition(playlistId, listPosition)
 
+    suspend fun getPlaylistPairSongByRowIds(
+        playlistId: Long,
+        rowIds: List<Int>,
+    ) = databaseDao.getPlaylistPairSongByRowIds(playlistId, rowIds)
+
+    suspend fun getAllPlaylistPairSongByPosition(playlistId: Long) =
+        databaseDao.getAllPlaylistPairSongByPosition(playlistId)
+
     suspend fun getPlaylistPairSongByOffset(
         playlistId: Long,
         offset: Int,

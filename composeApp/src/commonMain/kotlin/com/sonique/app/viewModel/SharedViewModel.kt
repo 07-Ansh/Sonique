@@ -842,7 +842,7 @@ class SharedViewModel(
                     }
 
                     else -> {
-                        log("Load shared media item error: ${response::class.simpleName}", LogLevel.WARN)
+                        log("Load shared media item error: ${response.message}", LogLevel.WARN)
                         makeToast("${getString(Res.string.error)}: ${response.message}")
                     }
                 }
@@ -858,15 +858,13 @@ class SharedViewModel(
         viewModelScope.launch {
             quality = dataStoreManager.quality.first()
             mediaPlayerHandler.clearMediaItems()
-            songRepository.insertSong(track.toSongEntity()).lastOrNull()?.let {
-
+            songRepository.insertSong(track.toSongEntity()).firstOrNull()?.let {
                 songRepository
                     .getSongById(track.videoId)
-                    .collect { songEntity ->
-                        if (songEntity != null) {
-                            Logger.w("Check like", "loadMediaItemFromTrack ${songEntity.liked}")
-                            _liked.value = songEntity.liked
-                        }
+                    .firstOrNull()
+                    ?.let { songEntity ->
+                        Logger.w("Check like", "loadMediaItemFromTrack ${songEntity.liked}")
+                        _liked.value = songEntity.liked
                     }
             }
             track.durationSeconds?.let {

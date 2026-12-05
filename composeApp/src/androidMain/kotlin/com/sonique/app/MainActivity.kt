@@ -245,8 +245,8 @@ class MainActivity : AppCompatActivity() {
  
         com.sonique.media3.di
             .startService(this@MainActivity, serviceConnection)
-        mediaPlayerHandler.pushPlayerError = { it ->
-             
+        mediaPlayerHandler.pushPlayerError = { error ->
+            Logger.e("PlayerError", "${error.errorCodeName} (${error.errorCode}): ${error.message}")
         }
         mediaPlayerHandler.showToast = { type ->
             lifecycleScope.launch {

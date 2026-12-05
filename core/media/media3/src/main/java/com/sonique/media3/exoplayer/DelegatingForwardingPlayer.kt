@@ -70,6 +70,12 @@ internal class DelegatingForwardingPlayer(
          * default to [seekToPrevious] if the distinction is irrelevant.
          */
         fun seekToPreviousMediaItem() = seekToPrevious()
+
+        fun play()
+
+        fun pause()
+
+        fun setPlayWhenReady(playWhenReady: Boolean)
     }
 
     /**
@@ -320,6 +326,21 @@ internal class DelegatingForwardingPlayer(
         } else {
             super.seekToPreviousMediaItem()
         }
+    }
+
+    override fun play() {
+        val nav = playlistNavigationProvider
+        if (nav != null) nav.play() else super.play()
+    }
+
+    override fun pause() {
+        val nav = playlistNavigationProvider
+        if (nav != null) nav.pause() else super.pause()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        val nav = playlistNavigationProvider
+        if (nav != null) nav.setPlayWhenReady(playWhenReady) else super.setPlayWhenReady(playWhenReady)
     }
 
     // NOTE: Do NOT override getMediaItemCount() or getCurrentMediaItemIndex() here.

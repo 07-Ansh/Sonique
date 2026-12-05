@@ -10,6 +10,7 @@ import com.sonique.data.mapping.toTrack
 import com.sonique.domain.data.entities.NewFormatEntity
 import com.sonique.domain.data.model.browse.album.Track
 import com.sonique.domain.data.model.mediaService.SponsorSkipSegments
+import com.sonique.domain.data.player.LiveStreamRegistry
 import com.sonique.domain.extension.isBefore
 import com.sonique.domain.extension.now
 import com.sonique.domain.extension.plusSeconds
@@ -42,7 +43,7 @@ internal class StreamRepositoryImpl(
             localDataSource.insertNewFormat(newFormat)
         }
 
-    override fun getNewFormat(videoId: String): Flow<NewFormatEntity?> = flow { emit(localDataSource.getNewFormat(videoId)) }.flowOn(Dispatchers.Main)
+    override fun getNewFormat(videoId: String): Flow<NewFormatEntity?> = flow { emit(localDataSource.getNewFormat(videoId)) }.flowOn(Dispatchers.IO)
 
     override suspend fun getFormatFlow(videoId: String) = localDataSource.getNewFormatAsFlow(videoId)
 
@@ -81,7 +82,7 @@ internal class StreamRepositoryImpl(
                         )
                         Logger.w("UpdateFormat", "Updated format for $videoId")
                     }.onFailure { throwable ->
-                        Logger.e("UpdateFormat", "Error: ${throwable::class.simpleName}")
+                        Logger.e("UpdateFormat", "Error: ${throwable.message}")
                     }
             }
         }
@@ -124,18 +125,19 @@ internal class StreamRepositoryImpl(
                 )
                 .onSuccess { data ->
                     val response = data.second
-                    if (data.third == MediaType.Song) {
-                        Logger.w(
-                            "Stream",
-                            "response: is SONG",
-                        )
-                    } else {
-                        Logger.w(
-                            "Stream",
-                            "response: is VIDEO",
-                        )
+                    val isLive = response.videoDetails?.isLive == true
+                    LiveStreamRegistry.recordLiveStatus(videoId, isLive)
+                    if (isLive && isDownloading) {
+                        Logger.i("Stream", "$videoId: live stream, refusing download")
+                        return@onSuccess
                     }
-                    Logger.w(
+                    if (isLive) {
+                        val liveHlsUrl = response.streamingData?.hlsManifestUrl
+                        Logger.i("Stream", "$videoId: live stream, HLS URL ${if (liveHlsUrl == null) "missing" else "found"}")
+                        emit(liveHlsUrl)
+                        return@onSuccess
+                    }
+                    Logger.d(
                         "Stream",
                         "itag $itag" +
                             response.streamingData
@@ -151,7 +153,6 @@ internal class StreamRepositoryImpl(
                         response.streamingData?.adaptiveFormats?.filter { it.url.isNullOrEmpty().not() }
                             ?: emptyList(),
                     )
-                    Logger.w("Stream", "Get stream for video $isVideo")
                     val videoFormat =
                         formatList.find { it.itag == videoItag }
                             ?: formatList.find { it.itag == ITAG.VIDEO_720P }
@@ -180,13 +181,15 @@ internal class StreamRepositoryImpl(
                                 url != null && youTube.isManifestUrl(url)
                             }.maxByOrNull { it.width ?: 0 } ?: formatList.find { it.itag == videoItag }
                     }
-                    Logger.w("Stream", "Selected hls ${response.streamingData?.hlsManifestUrl}")
-                    Logger.w("Stream", "format: $format")
-                    Logger.d("Stream", "expireInSeconds ${response.streamingData?.expiresInSeconds}")
-                    Logger.w("Stream", "expired at ${now().plusSeconds(response.streamingData?.expiresInSeconds?.toLong() ?: 0L)}")
+                    Logger.i(
+                        "Stream",
+                        "$videoId: ${data.third}, itag ${format?.itag} ${format?.mimeType?.substringBefore(';')}" +
+                            (if (muxed) ", HLS" else "") +
+                            ", expires in ${response.streamingData?.expiresInSeconds}s",
+                    )
                     val durationSecond = response.videoDetails?.lengthSeconds?.toIntOrNull()
-                    // AutoMix metadata from Tidal official API
                     val targetVideoId = if (VIDEO_QUALITY.itags.contains(format?.itag)) "${MERGING_DATA_TYPE.VIDEO}$videoId" else videoId
+                    val stored = if (isVideo) null else localDataSource.getNewFormat(targetVideoId)
                     insertNewFormat(
                         NewFormatEntity(
                             videoId = targetVideoId,
@@ -231,13 +234,13 @@ internal class StreamRepositoryImpl(
                             expiredTime = now().plusSeconds(response.streamingData?.expiresInSeconds?.toLong() ?: 0L),
                             audioUrl = if (muxed) response.streamingData?.hlsManifestUrl else format?.url,
                             videoUrl = if (muxed) response.streamingData?.hlsManifestUrl else videoFormat?.url,
-                            bpm = null,
-                            musicKey = null,
-                            keyScale = null,
+                            bpm = stored?.bpm,
+                            musicKey = stored?.musicKey,
+                            keyScale = stored?.keyScale,
                         ),
                     )
 
-                    // Emit URL immediately to ExoPlayer so audio buffering starts without waiting for Tidal metadata
+                    // Emit URL immediately so ExoPlayer starts buffering without waiting for AutoMix metadata
                     if (data.first != null) {
                         emit(
                             if (muxed) {
@@ -268,8 +271,11 @@ internal class StreamRepositoryImpl(
                         )
                     }
 
-                    // AutoMix metadata from Tidal official API - run in background coroutine so it never blocks playback
-                    if (!isVideo && durationSecond != null && data.third == MediaType.Song) {
+                    // Fetch AutoMix metadata in the background only when Auto crossfade is active and not yet cached
+                    val autoMixOn =
+                        dataStoreManager.crossfadeEnabled.first() == DataStoreManager.TRUE &&
+                            dataStoreManager.crossfadeDuration.first() == DataStoreManager.CROSSFADE_DURATION_AUTO
+                    if (stored?.bpm == null && autoMixOn && !isVideo && durationSecond != null && data.third == MediaType.Song) {
                         val title = response.videoDetails?.title ?: ""
                         val author = response.videoDetails?.author ?: ""
                         val q =
@@ -290,7 +296,7 @@ internal class StreamRepositoryImpl(
                                 youTube
                                     .searchTidalMetadata(q, durationSecond)
                                     .onSuccess { metadata ->
-                                        Logger.w("Stream", "Tidal metadata background result: $metadata")
+                                        Logger.d("Stream", "Tidal metadata background result: $metadata")
                                         localDataSource.getNewFormat(targetVideoId)?.let { currentFormat ->
                                             localDataSource.updateNewFormat(
                                                 currentFormat.copy(
@@ -301,14 +307,13 @@ internal class StreamRepositoryImpl(
                                             )
                                         }
                                     }.onFailure {
-                                        Logger.e("Stream", "Tidal metadata error: ${it::class.simpleName}", it)
+                                        Logger.w("Stream", "Tidal metadata error: ${it.message}")
                                     }
                             }
                         }
                     }
                 }.onFailure {
-                    com.sonique.logger.Logger.e("StreamRepositoryImpl", "Operation failed", it)
-                    Logger.e("Stream", "Error: ${it::class.simpleName}")
+                    Logger.e("Stream", "Error resolving stream for $videoId: ${it.message}", it)
                     emit(null)
                 }
         }.flowOn(Dispatchers.IO)

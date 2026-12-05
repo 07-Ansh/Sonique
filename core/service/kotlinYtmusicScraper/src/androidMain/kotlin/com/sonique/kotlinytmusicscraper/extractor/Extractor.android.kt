@@ -17,6 +17,8 @@ import org.schabi.newpipe.extractor.ServiceList as BraveServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo as BraveStreamInfo
 
 private const val TAG = "Extractor"
+private const val LOCAL_TIER = "local"
+private const val REMOTE_TIER = "pipepipe.dev"
 
 actual class Extractor {
     private var newPipeDownloader = NewPipeDownloaderImpl(proxy = null)
@@ -34,10 +36,57 @@ actual class Extractor {
     }
 
     actual fun newPipePlayer(videoId: String): List<Pair<Int, String>> {
-        // Re-register unconditionally: PipePipe drops the local decoder for good the first time it
-        // throws, and the getter is package-private so its state cannot be read from here. Setting
-        // it again each time turns "disabled forever" into "skipped for one track".
+        // Tier 1: local cipher decoder. Re-register unconditionally because PipePipe disables it on first throw.
         YoutubeApiDecoder.setLocalDecoder(faradayDecoder)
+        pipePipeStreams(videoId, LOCAL_TIER)?.let { return it }
+
+        // Tier 2: remote cipher decoding (api.pipepipe.dev) when Tier 1 returns 403 or incomplete itags.
+        YoutubeApiDecoder.setLocalDecoder(null)
+        pipePipeStreams(videoId, REMOTE_TIER)?.let { return it }
+
+        // Tier 3: BravePipe extractor fallback.
+        return braveStreams(videoId)
+    }
+
+    actual fun liveHlsUrl(videoId: String): String? {
+        YoutubeApiDecoder.setLocalDecoder(faradayDecoder)
+        pipePipeLiveHlsUrl(videoId, LOCAL_TIER)?.let { return it }
+        YoutubeApiDecoder.setLocalDecoder(null)
+        pipePipeLiveHlsUrl(videoId, REMOTE_TIER)?.let { return it }
+        return braveLiveHlsUrl(videoId)
+    }
+
+    private fun pipePipeLiveHlsUrl(
+        videoId: String,
+        tier: String,
+    ): String? =
+        runCatching {
+            StreamInfo.getInfo(ServiceList.YouTube, "https://music.youtube.com/watch?v=$videoId").hlsUrl
+        }.onFailure {
+            Logger.w(TAG, "PipePipe[$tier] live extraction failed for $videoId: ${it.message}")
+        }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?.also {
+                ExtractSource.record(videoId, "PipePipe · $tier · live")
+                Logger.d(TAG, "live HLS from PipePipe[$tier] for $videoId")
+            }
+
+    private fun braveLiveHlsUrl(videoId: String): String? =
+        runCatching {
+            BraveStreamInfo.getInfo(BraveServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId").hlsUrl
+        }.onFailure {
+            Logger.w(TAG, "BravePipe live extraction failed for $videoId: ${it.message}")
+        }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?.also {
+                ExtractSource.record(videoId, "BravePipe · live")
+                Logger.d(TAG, "live HLS from BravePipe for $videoId")
+            }
+
+    private fun pipePipeStreams(
+        videoId: String,
+        tier: String,
+    ): List<Pair<Int, String>>? {
         try {
             val streamInfo =
                 StreamInfo.getInfo(ServiceList.YouTube, "https://music.youtube.com/watch?v=$videoId")
@@ -47,30 +96,26 @@ actual class Extractor {
                     (it.itagItem?.id ?: return@mapNotNull null) to it.content
                 }
             if (!pipeResult.hasRequiredItags()) {
-                Logger.d(
-                    TAG,
-                    "PipePipe missing required itags for $videoId (got=${pipeResult.map { it.first }}), falling back to BravePipe",
-                )
-            } else if (!pipeResult.headCheckRandomStream()) {
-                Logger.d(
-                    TAG,
-                    "PipePipe stream URL HEAD check failed (non 2xx) for $videoId, falling back to BravePipe",
-                )
-                // A rejected URL is the symptom of a stale player table.
-                faradayDecoder.invalidate()
-            } else {
-                ExtractSource.record(videoId, "PipePipe · ${faradayDecoder.lastOutcomeLabel}")
-                Logger.d(
-                    TAG,
-                    "extract source=PipePipe decoder=${faradayDecoder.lastOutcome} itags=${pipeResult.map { it.first }} for $videoId",
-                )
-                return pipeResult
+                Logger.d(TAG, "PipePipe[$tier] missing required itags for $videoId (got=${pipeResult.map { it.first }})")
+                return null
             }
+            if (!pipeResult.headCheckRandomStream()) {
+                Logger.d(TAG, "PipePipe[$tier] stream URL HEAD check failed (non 2xx) for $videoId")
+                if (tier == LOCAL_TIER) faradayDecoder.invalidate()
+                return null
+            }
+            val label = if (tier == LOCAL_TIER) faradayDecoder.lastOutcomeLabel else REMOTE_TIER
+            ExtractSource.record(videoId, "PipePipe · $label")
+            Logger.d(TAG, "extract source=PipePipe[$tier] itags=${pipeResult.map { it.first }} for $videoId")
+            return pipeResult
         } catch (e: Throwable) {
-            Logger.w(TAG, "PipePipe extractor failed for $videoId: ${e::class.simpleName}, falling back to BravePipe")
+            Logger.w(TAG, "PipePipe[$tier] extractor failed for $videoId: ${e.message}")
+            return null
         }
+    }
 
-        return runCatching {
+    private fun braveStreams(videoId: String): List<Pair<Int, String>> =
+        runCatching {
             val streamInfo =
                 BraveStreamInfo.getInfo(BraveServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
             val streamsList = streamInfo.audioStreams + streamInfo.videoStreams + streamInfo.videoOnlyStreams
@@ -82,9 +127,8 @@ actual class Extractor {
                     Logger.d(TAG, "extract source=BravePipe itags=${it.map { pair -> pair.first }} for $videoId")
                 }
         }.onFailure {
-            Logger.w(TAG, "BravePipe extractor failed for $videoId: ${it::class.simpleName}")
+            Logger.w(TAG, "BravePipe extractor failed for $videoId: ${it.message}")
         }.getOrElse { emptyList() }
-    }
 
     actual fun mergeAudioVideoDownload(filePath: String): DownloadProgress {
         val command =

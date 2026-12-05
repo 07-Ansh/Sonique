@@ -122,8 +122,8 @@ abstract class BaseViewModel :
         }
     }
 
-    fun shufflePlaylist(firstPlayIndex: Int = 0) {
-        mediaPlayerHandler.shufflePlaylist(firstPlayIndex)
+    fun shufflePlaylist(firstRowId: Int = 0) {
+        mediaPlayerHandler.shufflePlaylist(firstRowId)
     }
 
     fun playRadio(

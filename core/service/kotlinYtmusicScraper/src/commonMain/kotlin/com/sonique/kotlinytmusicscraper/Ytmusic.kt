@@ -6,6 +6,7 @@ import com.sonique.kotlinytmusicscraper.models.Context
 import com.sonique.kotlinytmusicscraper.models.SongItem
 import com.sonique.kotlinytmusicscraper.models.WatchEndpoint
 import com.sonique.kotlinytmusicscraper.models.YouTubeClient
+import com.sonique.kotlinytmusicscraper.models.YouTubeClient.Companion.ANDROID
 import com.sonique.kotlinytmusicscraper.models.YouTubeClient.Companion.IOS
 import com.sonique.kotlinytmusicscraper.models.YouTubeClient.Companion.TVHTML5
 import com.sonique.kotlinytmusicscraper.models.YouTubeClient.Companion.WEB_REMIX
@@ -29,8 +30,11 @@ import com.sonique.ktorext.getEngine
 import com.sonique.logger.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.ProxyConfig
+import io.ktor.client.plugins.ClientRequestException
+import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.compression.ContentEncoding
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.contentnegotiation.exclude
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.plugins.logging.DEFAULT
@@ -53,6 +57,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.client.utils.DEFAULT_HTTP_BUFFER_SIZE
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.userAgent
 import io.ktor.serialization.kotlinx.json.json
@@ -133,15 +138,16 @@ class Ytmusic {
     private fun createClient() =
         HttpClient(getEngine()) {
             expectSuccess = true
- 
- 
- 
- 
- 
- 
- 
- 
- 
+            HttpResponseValidator {
+                handleResponseExceptionWithRequest { cause, request ->
+                    val status =
+                        (cause as? ClientRequestException)?.response?.status
+                            ?: return@handleResponseExceptionWithRequest
+                    if (status == HttpStatusCode.Unauthorized || status == HttpStatusCode.Forbidden) {
+                        Logger.w("Auth", "YouTube: ${request.url.host}${request.url.encodedPath} answered ${status.value}")
+                    }
+                }
+            }
             install(HttpRedirect) {
                 checkHttpMethod = false
                 allowHttpsDowngrade = true
@@ -237,6 +243,8 @@ class Ytmusic {
     fun getSmartTubePlayer(videoId: String): List<Pair<Int, String>> = emptyList()
 
     fun getNewPipePlayer(videoId: String): List<Pair<Int, String>> = extractor.newPipePlayer(videoId)
+
+    fun getLiveHlsUrl(videoId: String): String? = extractor.liveHlsUrl(videoId)
 
     fun mergeAudioVideoDownload(filePath: String): DownloadProgress = extractor.mergeAudioVideoDownload(filePath)
 
@@ -345,6 +353,29 @@ class Ytmusic {
  
  
  
+
+    /**
+     * Cookie-less ANDROID player request used for live broadcasts so HLS segments do not return 403.
+     */
+    suspend fun liveStreamPlayer(
+        videoId: String,
+        anonymousVisitorData: String,
+    ) = httpClient.post("https://www.youtube.com/youtubei/v1/player") {
+            contentType(ContentType.Application.Json)
+            header(HttpHeaders.UserAgent, ANDROID.userAgent)
+            header("X-YouTube-Client-Name", "${ANDROID.xClientName}")
+            header("X-YouTube-Client-Version", ANDROID.clientVersion)
+            header("X-Goog-Visitor-Id", anonymousVisitorData)
+            setBody(
+                PlayerBody(
+                    context = ANDROID.toContext(locale, anonymousVisitorData),
+                    videoId = videoId,
+                    playlistId = null,
+                    cpn = null,
+                ),
+            )
+            parameter("prettyPrint", false)
+        }
 
     suspend fun noLogInPlayer(
         videoId: String,
@@ -897,18 +928,23 @@ class Ytmusic {
         token: String,
         query: String,
     ) = httpClient.get(TIDAL_SEARCH_URL) {
-        header("Authorization", "Bearer $token")
+        exclude(ContentType.Application.ProtoBuf, ContentType.Text.Xml)
         header("Accept", "application/json")
-        header("Referer", "https://tidal.com/")
-        userAgent("Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0")
+        header("Accept-Language", "en-US,en;q=0.9")
+        userAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:160.0) Gecko/20100101 Firefox/160.0")
+        header("Authorization", "Bearer $token")
+        header("x-tidal-client-version", "2026.11.19")
+        header("x-tidal-token", tidalClientId)
+        parameter("includeContributors", true)
+        parameter("includeDidYouMean", true)
+        parameter("includeUserPlaylists", true)
+        parameter("limit", listOf(4, 6, 8, 10).random())
         parameter("query", query)
+        parameter("supportsUserData", true)
         parameter("types", "TRACKS")
-        parameter("limit", 5)
         parameter("countryCode", "US")
         parameter("locale", "en_US")
         parameter("deviceType", "BROWSER")
-        parameter("includeContributors", true)
-        parameter("supportsUserData", true)
     }
 
     suspend fun getTidalRemoteConfig(): com.sonique.kotlinytmusicscraper.models.response.RemoteConfig {

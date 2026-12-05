@@ -47,10 +47,27 @@ interface MediaPlayerInterface {
 
     fun removeMediaItem(index: Int)
 
+    /**
+     * Removes `[fromIndex, toIndex)` of already-played tracks as a single operation, invoking [onRemoved]
+     * with the list of removed media IDs (or empty list when refused).
+     */
+    fun removeMediaItems(
+        fromIndex: Int,
+        toIndex: Int,
+        onRemoved: (removedIds: List<String>) -> Unit = {},
+    ) {
+        onRemoved(emptyList())
+    }
+
     fun moveMediaItem(
         fromIndex: Int,
         toIndex: Int,
     )
+
+    fun moveShuffledItem(
+        fromShuffledIndex: Int,
+        toShuffledIndex: Int,
+    ) = Unit
 
     fun clearMediaItems()
 

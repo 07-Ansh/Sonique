@@ -105,7 +105,40 @@ class QueueOrderTest {
         val queue = queue().apply { currentIndex = 1; shuffleEnabled = true }
         val before = queue.timeline()
         queue.add("appended")
-        assertEquals(before + "appended", queue.timeline())
-        assertEquals("appended", queue.timeline().last())
+        assertEquals(before, queue.timeline().filter { it != "appended" })
+        assertTrue(queue.timeline().indexOf("appended") > 0)
+    }
+
+    @Test fun addKeepsPlayNextAndPinnedTracksAheadInShuffleOrder() {
+        val queue = queue().apply { currentIndex = 1; shuffleEnabled = true }
+        queue.insert(2, "playNext")
+        repeat(20) { i ->
+            queue.add("extra$i")
+            assertEquals("playNext", queue.items[queue.nextIndex()])
+        }
+    }
+
+    @Test fun removePreservesRemainingShuffleOrderAndRangeTrimWorks() {
+        val queue = queue().apply { currentIndex = 2; shuffleEnabled = true }
+        val expectedRemaining = queue.timeline().filter { it != "a" }
+        queue.remove(0)
+        assertEquals(expectedRemaining, queue.timeline())
+
+        val linear = queue().apply { currentIndex = 3 }
+        assertTrue(linear.removeRange(0, 4).isEmpty())
+        val removed = linear.removeRange(0, 2)
+        assertEquals(listOf("a", "b"), removed)
+        assertEquals(listOf("c", "d"), linear.items)
+        assertEquals(1, linear.currentIndex)
+    }
+
+    @Test fun moveShuffledReordersTimelineOnly() {
+        val queue = queue().apply { currentIndex = 0; shuffleEnabled = true }
+        val originalItems = queue.items.toList()
+        val before = queue.timeline()
+        assertTrue(queue.moveShuffled(3, 1))
+        assertEquals(originalItems, queue.items)
+        assertEquals(before[3], queue.timeline()[1])
+        assertEquals(before[3], queue.items[queue.nextIndex()])
     }
 }

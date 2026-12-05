@@ -787,6 +787,18 @@ internal class LocalPlaylistRepositoryImpl(
             emit(localDataSource.getPlaylistPairSongByListPosition(playlistId, listPosition))
         }.flowOn(Dispatchers.IO)
 
+    override fun getPlaylistPairSongByRowIds(
+        playlistId: Long,
+        rowIds: List<Int>,
+    ): Flow<List<PairSongLocalPlaylist>?> =
+        flow {
+            val rank = rowIds.withIndex().associate { (index, id) -> id to index }
+            emit(localDataSource.getPlaylistPairSongByRowIds(playlistId, rowIds).sortedBy { rank[it.id] })
+        }.flowOn(Dispatchers.IO)
+
+    override suspend fun getPlaylistRows(playlistId: Long): List<PairSongLocalPlaylist> =
+        withContext(Dispatchers.IO) { localDataSource.getAllPlaylistPairSongByPosition(playlistId) }
+
     override fun getPlaylistPairSongByOffset(
         playlistId: Long,
         offset: Int,

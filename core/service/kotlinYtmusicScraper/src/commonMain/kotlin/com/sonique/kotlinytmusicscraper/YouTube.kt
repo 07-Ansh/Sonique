@@ -99,8 +99,11 @@ import kotlinx.datetime.daysUntil
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.todayIn
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okio.FileSystem
 import okio.Path
@@ -161,6 +164,18 @@ class YouTube {
         get() = ytMusic.pageId
         set(value) {
             ytMusic.pageId = value
+        }
+
+    var tidalClientId: String
+        get() = ytMusic.tidalClientId
+        set(value) {
+            ytMusic.tidalClientId = value
+        }
+
+    var tidalClientSecret: String
+        get() = ytMusic.tidalClientSecret
+        set(value) {
+            ytMusic.tidalClientSecret = value
         }
 
      
@@ -1264,6 +1279,52 @@ class YouTube {
 
     fun isManifestUrl(url: String): Boolean = url.contains(".m3u8") || url.contains(".mpd") || url.contains("manifest")
 
+    private suspend fun liveStreamHlsUrl(videoId: String): String? =
+        runCatching {
+            val anonymousVisitorData =
+                visitorData() ?: run {
+                    Logger.w(TAG, "No anonymous visitorData for the live stream request of $videoId")
+                    return@runCatching null
+                }
+            val response = ytMusic.liveStreamPlayer(videoId, anonymousVisitorData).body<JsonObject>()
+            val status =
+                response["playabilityStatus"]
+                    ?.jsonObject
+                    ?.get("status")
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+            if (status != "OK") {
+                Logger.w(TAG, "Live stream request for $videoId: $status")
+                return@runCatching null
+            }
+            response["streamingData"]
+                ?.jsonObject
+                ?.get("hlsManifestUrl")
+                ?.jsonPrimitive
+                ?.contentOrNull
+        }.onFailure {
+            Logger.w(TAG, "Live stream request failed for $videoId: ${it.message}")
+        }.getOrNull()
+            ?.also { Logger.d(TAG, "live HLS from the Android client for $videoId") }
+
+    private fun PlayerResponse.asLiveStream(liveHlsUrl: String): PlayerResponse =
+        copy(
+            playabilityStatus = playabilityStatus.copy(status = "OK", reason = null),
+            streamingData =
+                (
+                    streamingData ?: PlayerResponse.StreamingData(
+                        hlsManifestUrl = null,
+                        formats = null,
+                        adaptiveFormats = emptyList(),
+                        expiresInSeconds = 0,
+                    )
+                ).copy(
+                    hlsManifestUrl = liveHlsUrl,
+                    formats = emptyList(),
+                    adaptiveFormats = emptyList(),
+                ),
+        )
+
     @OptIn(ExperimentalTime::class)
     suspend fun player(
         videoId: String,
@@ -1284,194 +1345,109 @@ class YouTube {
                         ]
                     }.joinToString("")
             var decodedSigResponse: PlayerResponse? = null
-            if (!noLogIn) {
-                val tempRes =
-                    ytMusic
-                        .player(
-                            WEB_REMIX,
-                            videoId,
-                            playlistId,
-                            cpn,
-                            signatureTimestamp =
-                                run {
-                                    val today = Clock.System.todayIn(TimeZone.UTC)
-                                    val epoch =
-                                        Instant
-                                            .fromEpochSeconds(0)
-                                            .toLocalDateTime(TimeZone.UTC)
-                                            .date
-                                    epoch.daysUntil(today)
-                                },
-                        ).body<PlayerResponse>()
-                        .let {
-                            val fexp =
-                                it.streamingData
-                                    ?.serverAbrStreamingUrl
-                                    ?.toKmpUri()
-                                    ?.getQueryParameter("fexp")
-                            val playbackTracking = it.playbackTracking
-                            it.copy(
-                                playbackTracking =
-                                    playbackTracking?.copy(
-                                        atrUrl =
-                                            playbackTracking.atrUrl?.copy(
-                                                baseUrl =
-                                                    playbackTracking.atrUrl.baseUrl
-                                                        ?.toKmpUri()
-                                                        ?.buildUpon()
-                                                        ?.apply {
-                                                            if (fexp != null) {
-                                                                appendQueryParameter("fexp", fexp)
-                                                            }
-                                                        }?.build()
-                                                        ?.toString(),
-                                            ),
-                                        videostatsPlaybackUrl =
-                                            playbackTracking.videostatsPlaybackUrl?.copy(
-                                                baseUrl =
-                                                    playbackTracking.videostatsPlaybackUrl.baseUrl
-                                                        ?.toKmpUri()
-                                                        ?.buildUpon()
-                                                        ?.apply {
-                                                            if (fexp != null) {
-                                                                appendQueryParameter("fexp", fexp)
-                                                            }
-                                                        }?.build()
-                                                        ?.toString(),
-                                            ),
-                                        videostatsWatchtimeUrl =
-                                            playbackTracking.videostatsWatchtimeUrl?.copy(
-                                                baseUrl =
-                                                    playbackTracking.videostatsWatchtimeUrl.baseUrl
-                                                        ?.toKmpUri()
-                                                        ?.buildUpon()
-                                                        ?.apply {
-                                                            if (fexp != null) {
-                                                                appendQueryParameter("fexp", fexp)
-                                                            }
-                                                        }?.build()
-                                                        ?.toString(),
-                                            ),
-                                    ),
-                            )
-                        }
-
-                val response = newPipePlayer(videoId, tempRes, preferredAudioLanguage)
-                if (response != null) {
-                    decodedSigResponse = response
-                    Logger.d(TAG, "YouTube Player found URL with client WEB_REMIX")
-                } else {
-                    Logger.d(TAG, "YouTube Player no URL found with client WEB_REMIX")
-                }
-            } else {
-                decodedSigResponse = null
-            }
-            if (decodedSigResponse == null) {
-                val (tempCookie, visitorData, playbackTracking) = getVisitorData(videoId, playlistId)
-                // Lazily refresh PoToken only when needed for the unauthenticated fallback path.
-                // We deliberately do NOT do this before newPipePlayer to avoid WebView timeouts
-                // blocking playback on physical devices.
-                val now = Clock.System.now().epochSeconds
-                if (now >= poTokenObject.second) {
-                    runCatching {
-                        ytMusic
-                            .createPoTokenChallenge()
-                            .bodyAsText()
-                            .let { challenge ->
-                                val listChallenge = poTokenJsonDeserializer.decodeFromString<List<String?>>(challenge)
-                                listChallenge.filterNotNull().firstOrNull()
-                            }?.let { poTokenChallenge ->
-                                ytMusic.generatePoToken(poTokenChallenge).bodyAsText().getPoToken().also { poToken ->
-                                    if (poToken != null) {
-                                        poTokenObject = Pair(poToken, now + 3600)
-                                    }
-                                }
-                            }
-                    }
-                } else {
-                    Logger.d(TAG, "Use saved PoToken")
-                }
-                val poToken = poTokenObject.first
-
-                val playerResponse = ytMusic.noLogInPlayer(videoId, tempCookie, visitorData, poToken ?: "").body<PlayerResponse>()
-                Logger.d(TAG, "Thumbnails " + playerResponse.videoDetails?.thumbnail)
-                Logger.d(TAG, "Player Response status: ${playerResponse.playabilityStatus.status}")
-                val firstThumb =
-                    playerResponse.videoDetails
-                        ?.thumbnail
-                        ?.thumbnails
-                        ?.firstOrNull()
-                val thumbnails =
-                    if (firstThumb?.height == firstThumb?.width && firstThumb != null) MediaType.Song else MediaType.Video
-                val formatList = playerResponse.streamingData?.formats?.map { Pair(it.itag, it.isAudio) }
-                Logger.d(TAG, "Player Response formatList $formatList")
-                val adaptiveFormatsList = playerResponse.streamingData?.adaptiveFormats?.map { Pair(it.itag, it.isAudio) }
-                Logger.d(TAG, "Player Response adaptiveFormat $adaptiveFormatsList")
-                val randomUrl = playerResponse.streamingData?.hlsManifestUrl
-                    ?: playerResponse.streamingData?.formats?.randomOrNull()?.url
-                    ?: playerResponse.streamingData?.adaptiveFormats?.randomOrNull()?.url
-                Logger.d(TAG, "Player Response randomUrl $randomUrl")
-
-                if (playerResponse.playabilityStatus.status == "OK" &&
-                    (formatList != null || adaptiveFormatsList != null) &&
-                    randomUrl != null &&
-                    !is403Url(randomUrl)
-                ) {
-                    return@runCatching Triple(
+            val tempRes =
+                ytMusic
+                    .player(
+                        WEB_REMIX,
+                        videoId,
+                        playlistId,
                         cpn,
-                        playerResponse.copy(
-                            videoDetails = playerResponse.videoDetails?.copy(),
-                            playbackTracking = playbackTracking ?: playerResponse.playbackTracking,
-                        ),
-                        thumbnails,
-                    )
-                } else {
-                    Logger.d(TAG, "Player Response is not OK or formatList is null or randomUrl is null")
-                    for (instance in listPipedInstances) {
-                        try {
-                            val piped = ytMusic.pipedStreams(videoId, instance).body<PipedResponse>()
-                            val audioStreams = piped.audioStreams
-                            val videoStreams = piped.videoStreams
-                            val stream = audioStreams + videoStreams
-                            return@runCatching Triple(
-                                null,
-                                playerResponse.copy(
-                                    streamingData =
-                                        PlayerResponse.StreamingData(
-                                            formats = stream.toListFormat(),
-                                            adaptiveFormats = stream.toListFormat(),
-                                            expiresInSeconds = 0,
-                                            hlsManifestUrl = piped.dash ?: piped.hls,
+                        signatureTimestamp =
+                            run {
+                                val today = Clock.System.todayIn(TimeZone.UTC)
+                                val epoch =
+                                    Instant
+                                        .fromEpochSeconds(0)
+                                        .toLocalDateTime(TimeZone.UTC)
+                                        .date
+                                epoch.daysUntil(today)
+                            },
+                    ).body<PlayerResponse>()
+                    .let {
+                        val fexp =
+                            it.streamingData
+                                ?.serverAbrStreamingUrl
+                                ?.toKmpUri()
+                                ?.getQueryParameter("fexp")
+                        val playbackTracking = it.playbackTracking
+                        it.copy(
+                            playbackTracking =
+                                playbackTracking?.copy(
+                                    atrUrl =
+                                        playbackTracking.atrUrl?.copy(
+                                            baseUrl =
+                                                playbackTracking.atrUrl.baseUrl
+                                                    ?.toKmpUri()
+                                                    ?.buildUpon()
+                                                    ?.apply {
+                                                        if (fexp != null) {
+                                                            appendQueryParameter("fexp", fexp)
+                                                        }
+                                                    }?.build()
+                                                    ?.toString(),
                                         ),
-                                    videoDetails = playerResponse.videoDetails?.copy(),
-                                    playbackTracking = playbackTracking ?: playerResponse.playbackTracking,
+                                    videostatsPlaybackUrl =
+                                        playbackTracking.videostatsPlaybackUrl?.copy(
+                                            baseUrl =
+                                                playbackTracking.videostatsPlaybackUrl.baseUrl
+                                                    ?.toKmpUri()
+                                                    ?.buildUpon()
+                                                    ?.apply {
+                                                        if (fexp != null) {
+                                                            appendQueryParameter("fexp", fexp)
+                                                        }
+                                                    }?.build()
+                                                    ?.toString(),
+                                        ),
+                                    videostatsWatchtimeUrl =
+                                        playbackTracking.videostatsWatchtimeUrl?.copy(
+                                            baseUrl =
+                                                playbackTracking.videostatsWatchtimeUrl.baseUrl
+                                                    ?.toKmpUri()
+                                                    ?.buildUpon()
+                                                    ?.apply {
+                                                        if (fexp != null) {
+                                                            appendQueryParameter("fexp", fexp)
+                                                        }
+                                                    }?.build()
+                                                    ?.toString(),
+                                        ),
                                 ),
-                                thumbnails,
-                            )
-                        } catch (e: Exception) {
-                            com.sonique.logger.Logger.e("YouTube", "Operation failed", e)
-                            continue
-                        }
+                        )
                     }
-                }
-                throw Exception(playerResponse.playabilityStatus.status)
-            } else {
-                val firstThumb =
-                    decodedSigResponse.videoDetails
-                        ?.thumbnail
-                        ?.thumbnails
-                        ?.firstOrNull()
-                val thumbnails =
-                    if (firstThumb?.height == firstThumb?.width && firstThumb != null) MediaType.Song else MediaType.Video
-                return@runCatching Triple(
-                    cpn,
-                    decodedSigResponse.copy(
-                        videoDetails = decodedSigResponse.videoDetails?.copy(),
-                        playbackTracking = decodedSigResponse.playbackTracking,
-                    ),
-                    thumbnails,
-                )
+
+            // Live broadcasts lack fixed-length formats and use anonymous ANDROID / extractor HLS URLs.
+            if (tempRes.videoDetails?.isLive == true) {
+                val liveHlsUrl =
+                    liveStreamHlsUrl(videoId)
+                        ?: ytMusic.getLiveHlsUrl(videoId)
+                        ?: throw RuntimeException("No live HLS URL found for $videoId")
+                return@runCatching Triple(cpn, tempRes.asLiveStream(liveHlsUrl), MediaType.Video)
             }
+
+            val response = newPipePlayer(videoId, tempRes, preferredAudioLanguage)
+            if (response != null) {
+                decodedSigResponse = response
+                Logger.d(TAG, "YouTube Player found URL")
+            } else {
+                Logger.d(TAG, "YouTube Player no URL found")
+            }
+            if (decodedSigResponse == null) throw RuntimeException("No URL found")
+            val firstThumb =
+                decodedSigResponse.videoDetails
+                    ?.thumbnail
+                    ?.thumbnails
+                    ?.firstOrNull()
+            val thumbnails =
+                if (firstThumb?.height == firstThumb?.width && firstThumb != null) MediaType.Song else MediaType.Video
+            return@runCatching Triple(
+                cpn,
+                decodedSigResponse.copy(
+                    videoDetails = decodedSigResponse.videoDetails?.copy(),
+                    playbackTracking = decodedSigResponse.playbackTracking,
+                ),
+                thumbnails,
+            )
         }
 
     suspend fun updateWatchTime(
@@ -1787,7 +1763,7 @@ class YouTube {
                 .jsonArray[0]
                 .jsonArray[2]
                 .jsonArray
-                .first { (it as? JsonPrimitive)?.content?.startsWith(VISITOR_DATA_PREFIX) == true }
+                .first { (it as? JsonPrimitive)?.content?.let(VISITOR_DATA_REGEX::containsMatchIn) == true }
                 .jsonPrimitive.content
         } catch (e: Exception) {
             com.sonique.logger.Logger.e("YouTube", "Operation failed", e)
@@ -2139,7 +2115,7 @@ class YouTube {
     companion object {
         const val MAX_GET_QUEUE_SIZE = 1000
 
-        private const val VISITOR_DATA_PREFIX = "Cgt"
+        internal val VISITOR_DATA_REGEX = Regex("^Cg[stuv][A-Za-z0-9_-]{15,}")
 
         const val DEFAULT_VISITOR_DATA = "CgtsZG1ySnZiQWtSbyiMjuGSBg%3D%3D"
     }

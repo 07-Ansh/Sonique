@@ -39,6 +39,13 @@ interface LocalPlaylistRepository {
         listPosition: List<Int>,
     ): Flow<List<PairSongLocalPlaylist>?>
 
+    fun getPlaylistPairSongByRowIds(
+        playlistId: Long,
+        rowIds: List<Int>,
+    ): Flow<List<PairSongLocalPlaylist>?>
+
+    suspend fun getPlaylistRows(playlistId: Long): List<PairSongLocalPlaylist>
+
     fun getPlaylistPairSongByOffset(
         playlistId: Long,
         offset: Int,

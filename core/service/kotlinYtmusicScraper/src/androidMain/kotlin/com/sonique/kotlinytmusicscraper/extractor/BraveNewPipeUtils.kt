@@ -2,6 +2,7 @@ package com.sonique.kotlinytmusicscraper.extractor
 
 import com.sonique.common.ITAG
 import com.sonique.kotlinytmusicscraper.models.YouTubeClient
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -10,6 +11,13 @@ import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import java.io.IOException
 import java.net.Proxy
+import java.util.concurrent.TimeUnit
+
+internal enum class StreamHealthCheckStatus {
+    HEALTHY,
+    INVALID,
+    TRANSIENT_ERROR,
+}
 
 internal fun List<Pair<Int, String>>.hasRequiredItags(): Boolean {
     val itags = this.mapTo(HashSet()) { it.first }
@@ -19,35 +27,66 @@ internal fun List<Pair<Int, String>>.hasRequiredItags(): Boolean {
 private val streamHealthCheckClient: OkHttpClient by lazy {
     OkHttpClient
         .Builder()
-        .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-        .callTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .build()
 }
 
 /**
- * Health-checks the preferred audio URL (or video URL if audio is absent) with a bounded HEAD
- * request so broken or cipher-mismatched extractions fall through quickly without rejecting healthy
- * audio streams because an unrelated video stream failed.
+ * Probes the preferred audio URL (or video URL if audio is absent) with a bounded HEAD request
+ * (falling back to a 1-byte range GET when an edge node rejects HEAD with 405).
+ * Only explicit client rejections (401/403/404/410) are treated as invalid cipher/URL results;
+ * transient timeouts or network errors preserve the extracted streams so playback can still try
+ * them with full Media3 buffering timeouts.
  */
-internal fun List<Pair<Int, String>>.headCheckRandomStream(): Boolean {
+internal fun List<Pair<Int, String>>.probeRandomStreamHealth(
+    client: OkHttpClient = streamHealthCheckClient,
+): StreamHealthCheckStatus {
     val candidate =
-        this.firstOrNull { it.first in ITAG.AUDIO }
+        this.firstOrNull { it.first == ITAG.AUDIO_OPUS_MEDIUM || it.first == 140 }
+            ?: this.firstOrNull { it.first in ITAG.AUDIO }
             ?: this.firstOrNull { it.first in ITAG.VIDEO }
-            ?: return false
-    return runCatching {
-        val request =
+            ?: return StreamHealthCheckStatus.INVALID
+    return probeStreamUrlHealth(candidate.second, client)
+}
+
+internal fun probeStreamUrlHealth(
+    url: String,
+    client: OkHttpClient = streamHealthCheckClient,
+): StreamHealthCheckStatus =
+    runCatching {
+        val headRequest =
             okhttp3.Request
                 .Builder()
                 .head()
                 .header("User-Agent", YouTubeClient.USER_AGENT_WEB)
-                .url(candidate.second)
+                .url(url)
                 .build()
-        streamHealthCheckClient.newCall(request).execute().use { response ->
-            response.code in 200..399
+        val headCode = client.newCall(headRequest).execute().use { it.code }
+        val finalCode =
+            if (headCode == 405) {
+                val rangeRequest =
+                    okhttp3.Request
+                        .Builder()
+                        .get()
+                        .header("User-Agent", YouTubeClient.USER_AGENT_WEB)
+                        .header("Range", "bytes=0-0")
+                        .url(url)
+                        .build()
+                client.newCall(rangeRequest).execute().use { it.code }
+            } else {
+                headCode
+            }
+        when (finalCode) {
+            in 200..399 -> StreamHealthCheckStatus.HEALTHY
+            401, 403, 404, 410 -> StreamHealthCheckStatus.INVALID
+            else -> StreamHealthCheckStatus.TRANSIENT_ERROR
         }
-    }.getOrDefault(false)
-}
+    }.getOrDefault(StreamHealthCheckStatus.TRANSIENT_ERROR)
+
+internal fun List<Pair<Int, String>>.headCheckRandomStream(): Boolean =
+    probeRandomStreamHealth() != StreamHealthCheckStatus.INVALID
 
 class BraveNewPipeDownloaderImpl(
     proxy: Proxy?,
@@ -56,6 +95,13 @@ class BraveNewPipeDownloaderImpl(
         OkHttpClient
             .Builder()
             .proxy(proxy)
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 64
+                    maxRequestsPerHost = 20
+                },
+            ).connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .build()
 
     @Throws(IOException::class, ReCaptchaException::class)
@@ -83,17 +129,15 @@ class BraveNewPipeDownloaderImpl(
             }
         }
 
-        val response = client.newCall(requestBuilder.build()).execute()
+        client.newCall(requestBuilder.build()).execute().use { response ->
+            if (response.code == 429) {
+                throw ReCaptchaException("reCaptcha Challenge requested", url)
+            }
 
-        if (response.code == 429) {
-            response.close()
+            val responseBodyToReturn = response.body?.string()
 
-            throw ReCaptchaException("reCaptcha Challenge requested", url)
+            val latestUrl = response.request.url.toString()
+            return Response(response.code, response.message, response.headers.toMultimap(), responseBodyToReturn, latestUrl)
         }
-
-        val responseBodyToReturn = response.body?.string()
-
-        val latestUrl = response.request.url.toString()
-        return Response(response.code, response.message, response.headers.toMultimap(), responseBodyToReturn, latestUrl)
     }
 }

@@ -154,27 +154,14 @@ internal class StreamRepositoryImpl(
                         response.streamingData?.adaptiveFormats?.filter { it.url.isNullOrEmpty().not() }
                             ?: emptyList(),
                     )
-                    val videoFormat =
-                        formatList.find { it.itag == videoItag }
-                            ?: formatList.find { it.itag == ITAG.VIDEO_720P }
-                            ?: formatList.find { it.itag == ITAG.VIDEO_360P }
-                            ?: formatList.find { !it.isAudio && it.url.isNullOrEmpty().not() }
-                    val audioTwinItag = ITAG.highQualityTwinOf(itag)
-                    val audioFormat =
-                        formatList.find { it.itag == itag } ?: if (audioTwinItag != null) {
-                            formatList.find { it.itag == audioTwinItag }
-                        } else {
-                            formatList.find { it.isAudio && it.url.isNullOrEmpty().not() }
-                        }
+                    val videoFormat = selectVideoFormat(formatList, videoItag)
+                    val audioFormat = selectAudioFormat(formatList, itag)
                     var format =
                         if (isVideo) {
                             videoFormat
                         } else {
                             audioFormat
-                        }
-                    if (format == null) {
-                        format = formatList.lastOrNull { it.url.isNullOrEmpty().not() }
-                    }
+                        } ?: selectFallbackFormat(formatList, isVideo)
                     if (muxed) {
                         format = formatList
                             .filter {
@@ -394,4 +381,43 @@ internal class StreamRepositoryImpl(
             }
         }
     }
+}
+
+internal fun selectVideoFormat(
+    formatList: List<PlayerResponse.StreamingData.Format>,
+    preferredVideoItag: Int?,
+): PlayerResponse.StreamingData.Format? {
+    val candidates = formatList.filter { !it.url.isNullOrEmpty() && !it.isAudio }
+    return candidates.find { it.itag == preferredVideoItag }
+        ?: candidates.find { it.itag == ITAG.VIDEO_720P }
+        ?: candidates.find { it.itag == ITAG.VIDEO_360P }
+        ?: candidates.maxByOrNull { it.bitrate }
+}
+
+internal fun selectAudioFormat(
+    formatList: List<PlayerResponse.StreamingData.Format>,
+    preferredAudioItag: Int?,
+): PlayerResponse.StreamingData.Format? {
+    val audioCandidates = formatList.filter { !it.url.isNullOrEmpty() && it.isAudio }
+    if (audioCandidates.isEmpty()) return null
+
+    val audioTwinItag = ITAG.highQualityTwinOf(preferredAudioItag)
+    return audioCandidates.find { it.itag == preferredAudioItag }
+        ?: audioTwinItag?.let { twin -> audioCandidates.find { it.itag == twin } }
+        ?: audioCandidates.maxByOrNull { it.bitrate }
+}
+
+internal fun selectFallbackFormat(
+    formatList: List<PlayerResponse.StreamingData.Format>,
+    isVideo: Boolean,
+): PlayerResponse.StreamingData.Format? {
+    val validFormats = formatList.filter { !it.url.isNullOrEmpty() }
+    if (!isVideo) {
+        // Never pick video-only streams when playing audio; only fall back to muxed streams if all
+        // audio-only formats are missing.
+        val audioOnly = validFormats.filter { it.isAudio }.maxByOrNull { it.bitrate }
+        if (audioOnly != null) return audioOnly
+        return validFormats.firstOrNull { it.itag == ITAG.MUXED_360P || it.itag == 22 }
+    }
+    return validFormats.lastOrNull()
 }

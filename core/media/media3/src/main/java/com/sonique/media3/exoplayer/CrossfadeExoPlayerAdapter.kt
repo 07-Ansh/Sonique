@@ -41,6 +41,7 @@ import com.sonique.media3.audio.CrossfadeFilterAudioProcessor
 import com.sonique.media3.audio.ConvolutionReverbAudioProcessor
 import com.sonique.media3.audio.EchoAudioProcessor
 import com.sonique.media3.audio.EightDAudioProcessor
+import com.sonique.media3.extension.mapPlaybackErrorCode
 import com.sonique.media3.service.mediasourcefactory.LiveStreamAwareLoadErrorHandlingPolicy
 import com.sonique.media3.service.mediasourcefactory.MergingMediaSourceFactory
 import com.sonique.media3.service.mediasourcefactory.isLiveStreamDetected
@@ -1119,11 +1120,7 @@ internal class CrossfadeExoPlayerAdapter(
     private fun propagatePlayerError(error: PlaybackException) {
         val genericError =
             PlayerError(
-                errorCode =
-                    when (error.errorCode) {
-                        PlaybackException.ERROR_CODE_TIMEOUT -> PlayerConstants.ERROR_CODE_TIMEOUT
-                        else -> error.errorCode
-                    },
+                errorCode = mapPlaybackErrorCode(error.errorCode),
                 errorCodeName = error.errorCodeName,
                 message = error.message,
             )
@@ -2412,6 +2409,7 @@ internal class CrossfadeExoPlayerAdapter(
         errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
             errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
             errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
             errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
 
     private fun clearPrecacheExceptCurrentInternal() {

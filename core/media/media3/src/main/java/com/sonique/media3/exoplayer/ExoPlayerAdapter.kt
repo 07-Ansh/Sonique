@@ -20,6 +20,7 @@ import com.sonique.domain.data.player.PlayerError
 import com.sonique.domain.mediaservice.player.MediaPlayerInterface
 import com.sonique.domain.mediaservice.player.MediaPlayerListener
 import com.sonique.logger.Logger
+import com.sonique.media3.extension.mapPlaybackErrorCode
 import com.sonique.media3.utils.BetterShuffleOrder
 
  
@@ -334,14 +335,7 @@ class ExoPlayerAdapter(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val domainErrorCode =
-                when (error.errorCode) {
-                    PlaybackException.ERROR_CODE_TIMEOUT -> PlayerConstants.ERROR_CODE_TIMEOUT
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> PlayerConstants.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> PlayerConstants.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
-                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> PlayerConstants.ERROR_CODE_IO_BAD_HTTP_STATUS
-                    else -> error.errorCode
-                }
+            val domainErrorCode = mapPlaybackErrorCode(error.errorCode)
             val genericError =
                 PlayerError(
                     errorCode = domainErrorCode,

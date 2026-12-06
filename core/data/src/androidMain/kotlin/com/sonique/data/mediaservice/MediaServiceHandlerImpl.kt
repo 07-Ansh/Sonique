@@ -112,6 +112,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.pow
 
 private val TAG = "Media3ServiceHandlerImpl"
+private const val MAX_NETWORK_RETRIES = 3
 
 internal class MediaServiceHandlerImpl(
     private val dataStoreManager: DataStoreManager,
@@ -262,6 +263,10 @@ internal class MediaServiceHandlerImpl(
     private var toggleLikeJob: Job? = null
 
     private var loadJob: Job? = null
+
+    private var networkRetryJob: Job? = null
+    private var networkRetryCount: Int = 0
+    private var networkRetryMediaId: String? = null
 
     private var songEntityJob: Job? = null
 
@@ -2045,6 +2050,8 @@ internal class MediaServiceHandlerImpl(
 
             PlayerConstants.STATE_READY -> {
                 Logger.d(TAG, "onPlaybackStateChanged: Ready")
+                networkRetryCount = 0
+                networkRetryJob?.cancel()
                 _simpleMediaState.value = SimpleMediaState.Ready(player.duration)
             }
 
@@ -2082,6 +2089,9 @@ internal class MediaServiceHandlerImpl(
         reason: Int,
     ) {
         Logger.w(TAG, "Smooth Switching Transition Current Position: ${player.currentPosition}")
+        networkRetryCount = 0
+        networkRetryMediaId = mediaItem?.mediaId
+        networkRetryJob?.cancel()
         mayBeNormalizeVolume()
         Logger.w(TAG, "REASON onMediaItemTransition: $reason")
         Logger.d(TAG, "Media Item Transition Media Item: ${mediaItem?.metadata?.title}")
@@ -2144,21 +2154,44 @@ internal class MediaServiceHandlerImpl(
         )
         val isBadUrl = error.errorCode == PlayerConstants.ERROR_CODE_IO_BAD_HTTP_STATUS
 
-        if (isAppInForeground()) {
-            showToast(ToastType.PlayerError(error.errorCodeName))
-        } else {
-            Logger.w("Player Error", "App is not in foreground, skipping toast")
+        val currentId = _nowPlaying.value?.mediaId
+        if (networkRetryMediaId != currentId) {
+            networkRetryMediaId = currentId
+            networkRetryCount = 0
+        }
+
+        val showErrorToast = {
+            if (isAppInForeground()) {
+                showToast(ToastType.PlayerError(error.errorCodeName))
+            } else {
+                Logger.w("Player Error", "App is not in foreground, skipping toast")
+            }
         }
 
         when {
             isNetworkError -> {
-                // Recoverable network timeout/connectivity issue -> prepare the player again
-                coroutineScope.launch {
-                    delay(1000L) // Wait for connectivity/retrying
-                    player.prepare()
+                if (networkRetryCount < MAX_NETWORK_RETRIES) {
+                    val attempt = networkRetryCount++
+                    val delayMs = 1_000L shl attempt
+                    if (attempt == 0) {
+                        showErrorToast()
+                    }
+                    networkRetryJob?.cancel()
+                    networkRetryJob =
+                        coroutineScope.launch {
+                            delay(delayMs)
+                            Logger.w("Player Error", "Retrying network error (attempt ${attempt + 1}/$MAX_NETWORK_RETRIES)")
+                            player.prepare()
+                        }
+                } else {
+                    Logger.e("Player Error", "Exhausted $MAX_NETWORK_RETRIES network retries for $currentId")
+                    showErrorToast()
+                    player.pause()
+                    pushPlayerError(error)
                 }
             }
             isBadUrl -> {
+                showErrorToast()
                 // Bad URL/403 -> stale format -> skip to next track
                 if (player.hasNextMediaItem()) {
                     player.seekToNext()
@@ -2168,6 +2201,7 @@ internal class MediaServiceHandlerImpl(
                 }
             }
             else -> {
+                showErrorToast()
                 // Other player errors: if there is a next track in queue, skip to it so playback continues!
                 if (player.hasNextMediaItem()) {
                     Logger.w("Player Error", "Current track unplayable (${error.errorCode}), skipping to next track")

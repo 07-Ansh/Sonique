@@ -87,8 +87,14 @@ import io.ktor.client.engine.http
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.URLBuilder
 import io.ktor.http.parseQueryString
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -97,6 +103,8 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.daysUntil
 import kotlinx.datetime.toLocalDateTime
@@ -121,14 +129,26 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
 private const val TAG = "YouTubeScraper"
+private const val WEB_REMIX_ENRICH_TIMEOUT_MS = 2_000L
 
- 
+private data class PlayerRequestKey(
+    val videoId: String,
+    val playlistId: String?,
+    val noLogIn: Boolean,
+    val preferredAudioLanguage: String?,
+)
+
 class YouTube {
     private val ytMusic = Ytmusic()
 
     private val tidalTokenMutex = kotlinx.coroutines.sync.Mutex()
     private var tidalAccessToken: String? = null
     private var tidalTokenExpiresAt: Long = 0L
+
+    private val playerFetchScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val inFlightPlayersMutex = Mutex()
+    private val inFlightPlayers =
+        mutableMapOf<PlayerRequestKey, Deferred<Result<Triple<String?, PlayerResponse, MediaType>>>>()
 
     var cookiePath: Path?
         get() = ytMusic.cookiePath
@@ -1402,6 +1422,53 @@ class YouTube {
         noLogIn: Boolean = false,
         shouldYtdlp: Boolean = false,
         preferredAudioLanguage: String? = null,
+    ): Result<Triple<String?, PlayerResponse, MediaType>> {
+        val key =
+            PlayerRequestKey(
+                videoId = videoId,
+                playlistId = playlistId,
+                noLogIn = noLogIn,
+                preferredAudioLanguage = preferredAudioLanguage,
+            )
+        val deferred =
+            inFlightPlayersMutex.withLock {
+                val existing = inFlightPlayers[key]
+                if (existing != null && !existing.isCompleted) {
+                    existing
+                } else {
+                    lateinit var created: Deferred<Result<Triple<String?, PlayerResponse, MediaType>>>
+                    created =
+                        playerFetchScope.async(start = CoroutineStart.LAZY) {
+                            try {
+                                fetchPlayerUncoalesced(
+                                    videoId = videoId,
+                                    playlistId = playlistId,
+                                    noLogIn = noLogIn,
+                                    preferredAudioLanguage = preferredAudioLanguage,
+                                )
+                            } finally {
+                                withContext(NonCancellable) {
+                                    inFlightPlayersMutex.withLock {
+                                        if (inFlightPlayers[key] === created) {
+                                            inFlightPlayers.remove(key)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    inFlightPlayers[key] = created
+                    created
+                }
+            }
+        return deferred.await()
+    }
+
+    @OptIn(ExperimentalTime::class)
+    private suspend fun fetchPlayerUncoalesced(
+        videoId: String,
+        playlistId: String? = null,
+        noLogIn: Boolean = false,
+        preferredAudioLanguage: String? = null,
     ): Result<Triple<String?, PlayerResponse, MediaType>> =
         runCatching {
             val cpn =
@@ -1499,11 +1566,21 @@ class YouTube {
                             .getOrElse { emptyList() }
                     }
 
-                val tempRes = webRemixDeferred.await().getOrNull()
+                val preFetchedStreams = extractorDeferred.await()
+                val tempRes =
+                    if (preFetchedStreams.isNotEmpty()) {
+                        val quickResult = withTimeoutOrNull(WEB_REMIX_ENRICH_TIMEOUT_MS) { webRemixDeferred.await() }
+                        if (quickResult == null) {
+                            Logger.d(TAG, "WEB_REMIX metadata enrichment timed out for $videoId; proceeding with extractor streams")
+                            webRemixDeferred.cancel()
+                        }
+                        quickResult?.getOrNull()
+                    } else {
+                        webRemixDeferred.await().getOrNull()
+                    }
 
                 // Live broadcasts lack fixed-length formats and use anonymous ANDROID / extractor HLS URLs.
                 if (tempRes?.videoDetails?.isLive == true) {
-                    extractorDeferred.cancel()
                     val liveHlsUrl =
                         liveStreamHlsUrl(videoId)
                             ?: ytMusic.getLiveHlsUrl(videoId)
@@ -1511,7 +1588,6 @@ class YouTube {
                     return@coroutineScope Triple(cpn, tempRes.asLiveStream(liveHlsUrl), MediaType.Video)
                 }
 
-                val preFetchedStreams = extractorDeferred.await()
                 val decodedSigResponse =
                     newPipePlayer(videoId, tempRes, preferredAudioLanguage, preFetchedStreams)
                 if (decodedSigResponse == null) {

@@ -66,6 +66,7 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.serialization.kotlinx.protobuf.protobuf
 import io.ktor.serialization.kotlinx.xml.xml
 import io.ktor.utils.io.readRemaining
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.channels.onFailure
@@ -910,17 +911,23 @@ class Ytmusic {
 
     suspend fun is403Url(url: String): Boolean {
         return try {
-            httpClient
-                .head(url) {
-                    timeout {
-                        requestTimeoutMillis = 3_000L
-                        connectTimeoutMillis = 3_000L
-                        socketTimeoutMillis = 3_000L
-                    }
-                }.status.value in 400..499
+            val statusCode =
+                httpClient
+                    .head(url) {
+                        timeout {
+                            requestTimeoutMillis = 6_000L
+                            connectTimeoutMillis = 5_000L
+                            socketTimeoutMillis = 5_000L
+                        }
+                    }.status.value
+            statusCode in 400..499 && statusCode != 405
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Logger.w(TAG, "is403Url check failed (${e::class.simpleName})")
-            true
+            // Do not mark a cached URL as 403 on transient timeouts or offline errors; otherwise
+            // callers discard valid cached URLs and block on another full extraction attempt.
+            Logger.w(TAG, "is403Url probe failed transiently (${e::class.simpleName})")
+            false
         }
     }
 

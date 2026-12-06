@@ -78,13 +78,20 @@ import com.sonique.media3.service.mediasourcefactory.MergingMediaSourceFactory
 import com.sonique.media3.service.mediasourcefactory.liveStreamDataSourceFactory
 import com.sonique.media3.utils.CoilBitmapLoader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.android.ext.koin.androidApplication
@@ -307,7 +314,63 @@ internal fun provideResolvingDataSourceFactory(
     }
 }
 
+private const val VERIFIED_URL_CACHE_TTL_MS = 60_000L
+private const val STREAM_RESOLUTION_TIMEOUT_MS = 45_000L
+
+private val streamResolutionScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+private val inFlightStreamResolutions = ConcurrentHashMap<String, Deferred<String?>>()
+private val verifiedStreamUrlTimestamps = ConcurrentHashMap<String, Long>()
+
+internal fun clearVerifiedStreamUrlCache() {
+    verifiedStreamUrlTimestamps.clear()
+}
+
 internal suspend fun resolvePlaybackStreamUri(
+    videoId: String,
+    isVideo: Boolean,
+    isDownloading: Boolean,
+    dataStoreManager: DataStoreManager,
+    streamRepository: StreamRepository,
+): String? {
+    val repoId = System.identityHashCode(streamRepository)
+    val inFlightKey = "$repoId|$videoId|$isVideo|$isDownloading"
+    while (true) {
+        val existing = inFlightStreamResolutions[inFlightKey]
+        if (existing != null && existing.isActive) {
+            val result = withTimeoutOrNull(STREAM_RESOLUTION_TIMEOUT_MS) { existing.await() }
+            if (result != null) return result
+            if (!existing.isActive) return null
+        }
+
+        lateinit var created: Deferred<String?>
+        created =
+            streamResolutionScope.async(start = CoroutineStart.LAZY) {
+                try {
+                    resolvePlaybackStreamUriUncoalesced(
+                        repoId = repoId,
+                        videoId = videoId,
+                        isVideo = isVideo,
+                        isDownloading = isDownloading,
+                        dataStoreManager = dataStoreManager,
+                        streamRepository = streamRepository,
+                    )
+                } finally {
+                    withContext(NonCancellable) {
+                        inFlightStreamResolutions.remove(inFlightKey, created)
+                    }
+                }
+            }
+        val race = inFlightStreamResolutions.putIfAbsent(inFlightKey, created)
+        if (race == null) {
+            return withTimeoutOrNull(STREAM_RESOLUTION_TIMEOUT_MS) { created.await() }
+        } else {
+            created.cancel()
+        }
+    }
+}
+
+private suspend fun resolvePlaybackStreamUriUncoalesced(
+    repoId: Int,
     videoId: String,
     isVideo: Boolean,
     isDownloading: Boolean,
@@ -318,12 +381,21 @@ internal suspend fun resolvePlaybackStreamUri(
         val rawUrl = if (isVideo) format.videoUrl else format.audioUrl
         if (rawUrl != null && format.expiredTime > now()) {
             val playbackUrl = buildPlaybackUrl(rawUrl, format.cpn)
+            val cacheKey = "$repoId|$playbackUrl"
+            val nowMs = System.currentTimeMillis()
+            val lastVerifiedAt = verifiedStreamUrlTimestamps[cacheKey]
+            if (lastVerifiedAt != null && nowMs - lastVerifiedAt < VERIFIED_URL_CACHE_TTL_MS) {
+                Logger.d("Stream", if (isVideo) "Video from recently verified cached format" else "Audio from recently verified cached format")
+                return playbackUrl
+            }
             Logger.d("Stream", if (isVideo) "Video from cached format" else "Audio from cached format")
             val is403Url = streamRepository.is403Url(playbackUrl).firstOrNull() != false
             Logger.d("Stream", "is 403 $is403Url")
             if (!is403Url) {
+                verifiedStreamUrlTimestamps[cacheKey] = nowMs
                 return playbackUrl
             }
+            verifiedStreamUrlTimestamps.remove(cacheKey)
         }
     }
     return streamRepository
@@ -333,7 +405,8 @@ internal suspend fun resolvePlaybackStreamUri(
             isDownloading = isDownloading,
             isVideo = isVideo,
         ).lastOrNull()
-        ?.also {
+        ?.also { resolvedUrl ->
+            verifiedStreamUrlTimestamps["$repoId|$resolvedUrl"] = System.currentTimeMillis()
             Logger.d("Stream", if (isVideo) "Video" else "Audio")
         }
 }

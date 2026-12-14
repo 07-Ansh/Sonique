@@ -36,7 +36,7 @@ class Spotify {
         }.onSuccess {
             spotifyClient.proxy = it
         }.onFailure {
-            it.printStackTrace()
+            com.sonique.logger.Logger.e("Spotify", "Operation failed", it)
         }
     }
 

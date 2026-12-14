@@ -10,6 +10,9 @@ import com.sonique.data.db.Converters
 import com.sonique.data.db.LocalDataSource
 import com.sonique.data.db.MusicDatabase
 import com.sonique.data.db.getDatabaseBuilder
+import com.sonique.domain.manager.PlaybackSettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.kotlinytmusicscraper.YouTube
 import com.sonique.spotify.Spotify
@@ -52,6 +55,10 @@ val databaseModule =
         }
 
          
+        single(createdAtStart = true) {
+            PlaybackSettingsStore(get<DataStoreManager>().playbackSettings, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        }
+
         single(createdAtStart = true) {
             YouTube()
         }

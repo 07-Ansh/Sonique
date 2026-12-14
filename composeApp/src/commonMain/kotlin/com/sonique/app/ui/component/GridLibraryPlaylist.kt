@@ -1,4 +1,4 @@
-﻿package com.sonique.app.ui.component
+package com.sonique.app.ui.component
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -358,7 +358,7 @@ internal inline fun <reified T> GridLibraryPlaylist(
                             var showDeleteDialog by remember { mutableStateOf(false) }
                             var renameTitleText by remember { mutableStateOf("") }
 
-                            if (showOptionsDialog && item is LocalPlaylistEntity && item.id != -999L && item.youtubePlaylistId == null) {
+                            if (showOptionsDialog && item is LocalPlaylistEntity && item.id != -999L && item.id != -998L && item.youtubePlaylistId == null) {
                                 AlertDialog(
                                     onDismissRequest = { showOptionsDialog = false },
                                     title = { Text(item.title, color = Color.White, style = typo().titleMedium) },
@@ -481,11 +481,11 @@ internal inline fun <reified T> GridLibraryPlaylist(
                                     subtitle = subtitle,
                                     isArtist = isArtist,
                                     onClick = onClick,
-                                    onLongClick = if (item is LocalPlaylistEntity && item.id != -999L && item.youtubePlaylistId == null) {
+                                    onLongClick = if (item is LocalPlaylistEntity && item.id != -999L && item.id != -998L && item.youtubePlaylistId == null) {
                                         { showOptionsDialog = true }
                                     } else null,
                                 )
-                                if (item is LocalPlaylistEntity && item.id != -999L && item.youtubePlaylistId == null) {
+                                if (item is LocalPlaylistEntity && item.id != -999L && item.id != -998L && item.youtubePlaylistId == null) {
                                     IconButton(
                                         onClick = { showOptionsDialog = true },
                                         modifier = Modifier.align(Alignment.TopEnd).padding(2.dp)
@@ -519,7 +519,7 @@ internal inline fun <reified T> GridLibraryPlaylist(
                                 var showDeleteDialogList by remember { mutableStateOf(false) }
                                 var renameTitleTextList by remember { mutableStateOf("") }
 
-                                if (showOptionsDialogList && item is LocalPlaylistEntity && item.id != -999L && item.youtubePlaylistId == null) {
+                                if (showOptionsDialogList && item is LocalPlaylistEntity && item.id != -999L && item.id != -998L && item.youtubePlaylistId == null) {
                                     AlertDialog(
                                         onDismissRequest = { showOptionsDialogList = false },
                                         title = { Text(item.title, color = Color.White, style = typo().titleMedium) },
@@ -671,7 +671,7 @@ internal inline fun <reified T> GridLibraryPlaylist(
                                         )
                                     }
 
-                                    if (item is LocalPlaylistEntity && item.id != -999L && item.youtubePlaylistId == null) {
+                                    if (item is LocalPlaylistEntity && item.id != -999L && item.id != -998L && item.youtubePlaylistId == null) {
                                         IconButton(onClick = { showOptionsDialogList = true }) {
                                             Icon(
                                                 imageVector = Icons.Rounded.MoreVert,

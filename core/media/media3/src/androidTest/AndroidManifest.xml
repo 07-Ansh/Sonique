@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries>
+        <package android:name="com.sonique.app.dev" />
+        <package android:name="com.sonique.app" />
+    </queries>
+    <application android:usesCleartextTraffic="true">
+        <service
+            android:name="com.sonique.media3.PreferencesStorageRaceService"
+            android:exported="false"
+            android:process=":preferences_storage_race" />
+    </application>
+</manifest>

@@ -79,7 +79,7 @@ internal class LyricsCanvasRepositoryImpl(
                             ),
                         )
                     }.onFailure { e ->
-                        Logger.d("Lyrics", "Error: ${e.message}")
+                        Logger.d("Lyrics", "Error: ${e::class.simpleName}")
                         emit(Resource.Error<Pair<Lyrics, Lyrics?>>(e.message.toString()))
                     }
             }
@@ -107,8 +107,6 @@ internal class LyricsCanvasRepositoryImpl(
                             .replace("  ", " ")
                     var spotifyPersonalToken = ""
                     var spotifyClientToken = ""
-                    Logger.w("Lyrics", "getSpotifyLyrics: ${dataStoreManager.spotifyPersonalTokenExpires.first()}")
-                    Logger.w("Lyrics", "getSpotifyLyrics ${dataStoreManager.spotifyClientTokenExpires.first()}")
                     Logger.w("Lyrics", "getSpotifyLyrics now: ${now()}")
                     if (dataStoreManager.spotifyPersonalToken
                             .first()
@@ -121,20 +119,18 @@ internal class LyricsCanvasRepositoryImpl(
                     ) {
                         spotifyPersonalToken = dataStoreManager.spotifyPersonalToken.first()
                         spotifyClientToken = dataStoreManager.spotifyClientToken.first()
-                        Logger.d("Canvas", "spotifyPersonalToken: $spotifyPersonalToken")
-                        Logger.d("Canvas", "spotifyClientToken: $spotifyClientToken")
                     } else if (dataStoreManager.spdc.first().isNotEmpty()) {
                         spotify
                             .getClientToken()
                             .onSuccess {
-                                Logger.d("Canvas", "Request clientToken: ${it.grantedToken.token}")
+
                                 dataStoreManager.setSpotifyClientTokenExpires(
                                     (it.grantedToken.expiresAfterSeconds * 1000L) + Clock.System.now().toEpochMilliseconds(),
                                 )
                                 dataStoreManager.setSpotifyClientToken(it.grantedToken.token)
                                 spotifyClientToken = it.grantedToken.token
                             }.onFailure {
-                                it.printStackTrace()
+                                com.sonique.logger.Logger.e("LyricsCanvasRepositoryImpl", "Operation failed", it)
                                 emit(Resource.Error<CanvasResult>(it.message ?: "Not found"))
                             }
                         spotify
@@ -145,9 +141,8 @@ internal class LyricsCanvasRepositoryImpl(
                                 dataStoreManager.setSpotifyPersonalTokenExpires(
                                     it.accessTokenExpirationTimestampMs,
                                 )
-                                Logger.d("Canvas", "Request spotifyPersonalToken: $spotifyPersonalToken")
                             }.onFailure {
-                                it.printStackTrace()
+                                com.sonique.logger.Logger.e("LyricsCanvasRepositoryImpl", "Operation failed", it)
                                 emit(Resource.Error<CanvasResult>(it.message ?: "Not found"))
                             }
                     }
@@ -156,7 +151,6 @@ internal class LyricsCanvasRepositoryImpl(
                         spotify
                             .searchSpotifyTrack(q, authToken, spotifyClientToken)
                             .onSuccess { searchResponse ->
-                                Logger.w("Canvas", "searchSpotifyResponse: $searchResponse")
                                 val track =
                                     if (duration != 0) {
                                         searchResponse.data?.searchV2?.tracksV2?.items?.find {
@@ -200,14 +194,14 @@ internal class LyricsCanvasRepositoryImpl(
                                                 emit(Resource.Error<CanvasResult>("Not found"))
                                             }
                                         }.onFailure {
-                                            it.printStackTrace()
+                                            com.sonique.logger.Logger.e("LyricsCanvasRepositoryImpl", "Operation failed", it)
                                             emit(Resource.Error<CanvasResult>(it.message ?: "Not found"))
                                         }
                                 } else {
                                     emit(Resource.Error<CanvasResult>("Not found"))
                                 }
                             }.onFailure { throwable ->
-                                throwable.printStackTrace()
+                                com.sonique.logger.Logger.e("LyricsCanvasRepositoryImpl", "Operation failed", throwable)
                                 emit(Resource.Error<CanvasResult>(throwable.message ?: "Not found"))
                             }
                     } else {
@@ -253,7 +247,6 @@ internal class LyricsCanvasRepositoryImpl(
                 Logger.d("Lyrics", "query: $q")
                 var spotifyPersonalToken = ""
                 var spotifyClientToken = ""
-                Logger.w("Lyrics", "getSpotifyLyrics: ${dataStoreManager.spotifyPersonalTokenExpires.first()}")
                 if (dataStoreManager.spotifyPersonalToken
                         .first()
                         .isNotEmpty() &&
@@ -264,21 +257,19 @@ internal class LyricsCanvasRepositoryImpl(
                 ) {
                     spotifyPersonalToken = dataStoreManager.spotifyPersonalToken.first()
                     spotifyClientToken = dataStoreManager.spotifyClientToken.first()
-                    Logger.d("Lyrics", "spotifyPersonalToken: $spotifyPersonalToken")
-                    Logger.d("Lyrics", "spotifyClientToken: $spotifyClientToken")
                 } else if (dataStoreManager.spdc.first().isNotEmpty()) {
                     runBlocking {
                         spotify
                             .getClientToken()
                             .onSuccess {
-                                Logger.d("Canvas", "Request clientToken: ${it.grantedToken.token}")
+
                                 dataStoreManager.setSpotifyClientTokenExpires(
                                     (it.grantedToken.expiresAfterSeconds * 1000L) + Clock.System.now().toEpochMilliseconds(),
                                 )
                                 dataStoreManager.setSpotifyClientToken(it.grantedToken.token)
                                 spotifyClientToken = it.grantedToken.token
                             }.onFailure {
-                                it.printStackTrace()
+                                com.sonique.logger.Logger.e("LyricsCanvasRepositoryImpl", "Operation failed", it)
                                 emit(Resource.Error<Lyrics>("Not found"))
                             }
                     }
@@ -291,16 +282,14 @@ internal class LyricsCanvasRepositoryImpl(
                                 dataStoreManager.setSpotifyPersonalTokenExpires(
                                     it.accessTokenExpirationTimestampMs,
                                 )
-                                Logger.d("Lyrics", "REQUEST spotifyPersonalToken: $spotifyPersonalToken")
                             }.onFailure {
-                                it.printStackTrace()
+                                com.sonique.logger.Logger.e("LyricsCanvasRepositoryImpl", "Operation failed", it)
                                 emit(Resource.Error<Lyrics>("Not found"))
                             }
                     }
                 }
                 if (spotifyPersonalToken.isNotEmpty() && spotifyClientToken.isNotEmpty()) {
                     val authToken = spotifyPersonalToken
-                    Logger.d("Lyrics", "authToken: $authToken")
                     spotify
                         .searchSpotifyTrack(q, authToken, spotifyClientToken)
                         .onSuccess { searchResponse ->
@@ -339,14 +328,14 @@ internal class LyricsCanvasRepositoryImpl(
                                     .onSuccess {
                                         emit(Resource.Success<Lyrics>(it.toLyrics()))
                                     }.onFailure {
-                                        it.printStackTrace()
+                                        com.sonique.logger.Logger.e("LyricsCanvasRepositoryImpl", "Operation failed", it)
                                         emit(Resource.Error<Lyrics>("Not found"))
                                     }
                             } else {
                                 emit(Resource.Error<Lyrics>("Not found"))
                             }
                         }.onFailure { throwable ->
-                            throwable.printStackTrace()
+                            com.sonique.logger.Logger.e("LyricsCanvasRepositoryImpl", "Operation failed", throwable)
                             emit(Resource.Error<Lyrics>("Not found"))
                         }
                 }
@@ -393,7 +382,7 @@ internal class LyricsCanvasRepositoryImpl(
             if (result.isSuccess && result.getOrNull() != null) {
                 emit(Resource.Success(result.getOrNull()!!.toLyrics()))
             } else {
-                result.exceptionOrNull()?.printStackTrace()
+                com.sonique.logger.Logger.e("Lyrics", "Lookup failed", result.exceptionOrNull())
                 emit(Resource.Error("Not found"))
             }
         }.flowOn(Dispatchers.IO)
@@ -417,7 +406,7 @@ internal class LyricsCanvasRepositoryImpl(
                     val lyrics = parseTtmlLyrics(ttml).toLyrics()
                     emit(Resource.Success(lyrics))
                 }.onFailure {
-                    it.printStackTrace()
+                    com.sonique.logger.Logger.e("LyricsCanvasRepositoryImpl", "Operation failed", it)
                     emit(Resource.Error("BetterLyrics search failed"))
                 }
         }.flowOn(Dispatchers.IO)
@@ -449,7 +438,7 @@ internal class LyricsCanvasRepositoryImpl(
             ).onSuccess { translatedLyrics ->
                 emit(Resource.Success(translatedLyrics))
             }.onFailure { throwable ->
-                Logger.e("AITranslation", "Translation failed: ${throwable.message}")
+                Logger.e("AITranslation", "Translation failed: ${throwable::class.simpleName}")
                 emit(Resource.Error(throwable.message ?: "Translation failed"))
             }
         }.flowOn(Dispatchers.IO)

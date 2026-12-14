@@ -22,6 +22,9 @@ import kotlin.time.ExperimentalTime
 @OptIn(ExperimentalTime::class)
 fun now(): LocalDateTime = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
 
+@OptIn(ExperimentalTime::class)
+fun nowEpochMillis(): Long = Clock.System.now().toEpochMilliseconds()
+
 fun LocalDateTime.isBefore(other: LocalDateTime): Boolean = this < other
 
 fun LocalDateTime.isAfter(other: LocalDateTime): Boolean = this > other

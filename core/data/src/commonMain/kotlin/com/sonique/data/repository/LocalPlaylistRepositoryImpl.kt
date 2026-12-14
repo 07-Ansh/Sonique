@@ -386,7 +386,7 @@ internal class LocalPlaylistRepositoryImpl(
                 }
         } else {
             val e = res.exceptionOrNull()
-            e?.printStackTrace()
+            com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", e)
             emit(LocalResource.Error(e?.message ?: errorMessage))
         }
     }
@@ -464,8 +464,8 @@ internal class LocalPlaylistRepositoryImpl(
                             emit(true)
                         }
                     }.onFailure { e ->
-                        Logger.e(TAG, "updateListTrackSynced: onFailure ${e.message}")
-                        e.printStackTrace()
+                        Logger.e(TAG, "updateListTrackSynced: onFailure ${e::class.simpleName}")
+                        com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", e)
                         emit(false)
                     }
             }
@@ -607,7 +607,7 @@ internal class LocalPlaylistRepositoryImpl(
                         emit(LocalResource.Error("List suggestions is null"))
                     }
                 }.onFailure { e ->
-                    e.printStackTrace()
+                    com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", e)
                     emit(LocalResource.Error(e.message ?: "Error"))
                 }
         }
@@ -650,7 +650,7 @@ internal class LocalPlaylistRepositoryImpl(
                             emit(LocalResource.Error("Empty data"))
                         }
                     }.onFailure { exception ->
-                        exception.printStackTrace()
+                        com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", exception)
                         emit(LocalResource.Error(exception.message ?: "Error"))
                     }
             }
@@ -718,7 +718,7 @@ internal class LocalPlaylistRepositoryImpl(
                                         values.getPlaylistContinuation()
                                     count++
                                 }.onFailure {
-                                    Logger.e("Continue", "Error: ${it.message}")
+                                    Logger.e("Continue", "Error: ${it::class.simpleName}")
                                     continueParam = null
                                     count++
                                 }
@@ -740,7 +740,7 @@ internal class LocalPlaylistRepositoryImpl(
                             emit(playlist)
                         }
                     }.onFailure { e ->
-                        e.printStackTrace()
+                        com.sonique.logger.Logger.e("LocalPlaylistRepositoryImpl", "Operation failed", e)
                         emit(emptyList())
                     }
             }
@@ -786,6 +786,18 @@ internal class LocalPlaylistRepositoryImpl(
         flow {
             emit(localDataSource.getPlaylistPairSongByListPosition(playlistId, listPosition))
         }.flowOn(Dispatchers.IO)
+
+    override fun getPlaylistPairSongByRowIds(
+        playlistId: Long,
+        rowIds: List<Int>,
+    ): Flow<List<PairSongLocalPlaylist>?> =
+        flow {
+            val rank = rowIds.withIndex().associate { (index, id) -> id to index }
+            emit(localDataSource.getPlaylistPairSongByRowIds(playlistId, rowIds).sortedBy { rank[it.id] })
+        }.flowOn(Dispatchers.IO)
+
+    override suspend fun getPlaylistRows(playlistId: Long): List<PairSongLocalPlaylist> =
+        withContext(Dispatchers.IO) { localDataSource.getAllPlaylistPairSongByPosition(playlistId) }
 
     override fun getPlaylistPairSongByOffset(
         playlistId: Long,

@@ -10,6 +10,8 @@ interface MediaPlayerListener {
 
     fun onIsPlayingChanged(isPlaying: Boolean) {}
 
+    fun onSeek(positionMs: Long) {}
+
     fun onMediaItemTransition(
         mediaItem: GenericMediaItem?,
         reason: Int,

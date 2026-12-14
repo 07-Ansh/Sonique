@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Context.BIND_AUTO_CREATE
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Looper
 import android.os.IBinder
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -20,9 +21,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -35,6 +34,7 @@ import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.flac.FlacExtractor
@@ -49,7 +49,9 @@ import com.sonique.common.Config.MAIN_PLAYER
 import com.sonique.common.Config.PLAYER_CACHE
 import com.sonique.common.Config.SERVICE_SCOPE
 import com.sonique.common.MERGING_DATA_TYPE
+import com.sonique.domain.data.player.LiveStreamRegistry
 import com.sonique.domain.extension.now
+import com.sonique.domain.manager.PlaybackSettingsStore
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.mediaservice.handler.DownloadHandler
 import com.sonique.domain.mediaservice.handler.MediaPlayerHandler
@@ -61,22 +63,35 @@ import com.sonique.domain.repository.PlaylistRepository
 import com.sonique.domain.repository.SearchRepository
 import com.sonique.domain.repository.SongRepository
 import com.sonique.domain.repository.StreamRepository
+import com.sonique.domain.repository.buildPlaybackUrl
 import com.sonique.logger.Logger
+import com.sonique.media3.datasource.GoogleVideoChunkedDataSource
 import com.sonique.media3.exoplayer.CrossfadeExoPlayerAdapter
+import com.sonique.media3.extension.isFullyCached
 import com.sonique.media3.repository.CacheRepositoryImpl
 import com.sonique.media3.service.SimpleMediaService
 import com.sonique.media3.service.callback.SimpleMediaSessionCallback
 import com.sonique.media3.service.download.DownloadUtils
+import com.sonique.media3.service.mediasourcefactory.LiveStreamAwareLoadErrorHandlingPolicy
+import com.sonique.media3.service.mediasourcefactory.LiveStreamDetectedException
 import com.sonique.media3.service.mediasourcefactory.MergingMediaSourceFactory
+import com.sonique.media3.service.mediasourcefactory.liveStreamDataSourceFactory
 import com.sonique.media3.utils.CoilBitmapLoader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import org.koin.android.ext.koin.androidApplication
@@ -107,13 +122,50 @@ private val mediaServiceModule =
         ) {
             provideDatabaseProvider(androidContext())
         }
-        // Player Cache
-        single<SimpleCache>(qualifier = named(PLAYER_CACHE), createdAtStart = true) {
-            provideSimpleCache(
-                context = androidContext(),
-                cacheName = "exoplayer",
-                cacheSize = runBlocking { get<DataStoreManager>().maxSongCacheSize.first() },
-                databaseProvider = get<DatabaseProvider>(),
+        // Settings-dependent resources are initialized only when a loader needs them.
+        single {
+            val context = androidContext()
+            val settings = get<PlaybackSettingsStore>()
+            val database = get<DatabaseProvider>()
+            val downloadCache = get<SimpleCache>(named(DOWNLOAD_CACHE))
+            val streams = get<StreamRepository>()
+            val scope = get<CoroutineScope>(named(SERVICE_SCOPE))
+            val preferences = get<DataStoreManager>()
+            PlaybackResourceProvider(settings,
+                createCache = { provideSimpleCache(context, "exoplayer", it.cacheSizeMb, database) },
+                createResources = { snapshot, cache ->
+                    val proxy = snapshot.proxy?.let {
+                        Proxy(if (it.type == DataStoreManager.ProxyType.PROXY_TYPE_HTTP) Proxy.Type.HTTP else Proxy.Type.SOCKS,
+                            java.net.InetSocketAddress(it.host, it.port))
+                    }
+                    val watchVideoEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
+                    scope.launch(Dispatchers.IO) {
+                        preferences.watchVideoInsteadOfPlayingAudio.collect { value ->
+                            watchVideoEnabled.set(value == DataStoreManager.Values.TRUE)
+                        }
+                    }
+                    val dataSource = provideResolvingDataSourceFactory(
+                        provideCacheDataSource(downloadCache, cache, context, proxy), downloadCache, cache, preferences, streams, scope,
+                    )
+                    val defaultMediaSourceFactory =
+                        DefaultMediaSourceFactory(dataSource, provideExtractorFactory())
+                            .setLoadErrorHandlingPolicy(LiveStreamAwareLoadErrorHandlingPolicy())
+                    val liveMediaSourceFactory =
+                        provideLiveStreamMediaSourceFactory(context, streams, preferences, proxy)
+                    PlaybackResources(
+                        cache,
+                        MergingMediaSourceFactory(
+                            defaultMediaSourceFactory = defaultMediaSourceFactory,
+                            dataStoreManager = preferences,
+                            liveStreamMediaSourceFactory = liveMediaSourceFactory,
+                            context = context,
+                            downloadCache = downloadCache,
+                            isWatchVideoEnabled = { watchVideoEnabled.get() },
+                        ),
+                        proxy,
+                        dataSource,
+                    )
+                },
             )
         }
         // Download Cache
@@ -138,7 +190,7 @@ private val mediaServiceModule =
         single<DownloadHandler>(createdAtStart = true) {
             DownloadUtils(
                 context = androidContext(),
-                playerCache = get(named(PLAYER_CACHE)),
+                resources = get(),
                 downloadCache = get(named(DOWNLOAD_CACHE)),
                 dataStoreManager = get(),
                 databaseProvider = get(),
@@ -150,17 +202,6 @@ private val mediaServiceModule =
         // AudioAttributes
         single<AudioAttributes>(createdAtStart = true) {
             provideAudioAttributes()
-        }
-
-        single<MergingMediaSourceFactory>(createdAtStart = true) {
-            provideMergingMediaSource(
-                androidContext(),
-                get(named(DOWNLOAD_CACHE)),
-                get(named(PLAYER_CACHE)),
-                get(),
-                get(named(SERVICE_SCOPE)),
-                get(),
-            )
         }
 
         single<DefaultRenderersFactory>(createdAtStart = true) {
@@ -181,7 +222,8 @@ private val mediaServiceModule =
                 context = androidContext(),
                 coroutineScope = get(named(SERVICE_SCOPE)),
                 dataStoreManager = get(),
-                mediaSourceFactory = get(),
+                resources = get(),
+                settings = get(),
                 audioAttributes = get(),
                 streamRepository = get(),
             )
@@ -199,12 +241,13 @@ private val mediaServiceModule =
                 get<PlaylistRepository>(),
                 get<HomeRepository>(),
                 get<StreamRepository>(),
+                get<DataStoreManager>(),
             )
         }
 
         single<CacheRepository>(createdAtStart = true) {
             CacheRepositoryImpl(
-                playerCache = get(named(PLAYER_CACHE)),
+                resources = get(),
                 downloadCache = get(named(DOWNLOAD_CACHE)),
                 canvasCache = get(named(CANVAS_CACHE)),
             )
@@ -212,16 +255,7 @@ private val mediaServiceModule =
     }
 
 @UnstableApi
-private fun Cache.isFullyCached(
-    key: String,
-    position: Long,
-): Boolean {
-    val total = ContentMetadata.getContentLength(getContentMetadata(key))
-    return total > 0L && position < total && isCached(key, 0L, total)
-}
-
-@UnstableApi
-private fun provideResolvingDataSourceFactory(
+internal fun provideResolvingDataSourceFactory(
     cacheDataSourceFactory: CacheDataSource.Factory,
     downloadCache: SimpleCache,
     playerCache: SimpleCache,
@@ -229,95 +263,49 @@ private fun provideResolvingDataSourceFactory(
     streamRepository: StreamRepository,
     coroutineScope: CoroutineScope,
 ): DataSource.Factory {
-    val chunkLength = 10 * 512 * 1024L
     return ResolvingDataSource.Factory(cacheDataSourceFactory) { dataSpec ->
         val mediaId = dataSpec.key ?: error("No media id")
-        Logger.w("Stream", mediaId)
-        Logger.w("Stream", mediaId.startsWith(MERGING_DATA_TYPE.VIDEO).toString())
+        val videoId = mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
+        if (LiveStreamRegistry.isLive(videoId)) throw LiveStreamDetectedException(videoId)
+        Logger.d("Stream", mediaId)
+        Logger.d("Stream", mediaId.startsWith(MERGING_DATA_TYPE.VIDEO).toString())
         if (downloadCache.isFullyCached(mediaId, dataSpec.position)) {
             if (dataSpec.position == 0L) {
                 coroutineScope.launch(Dispatchers.IO) {
-                    streamRepository.updateFormat(
-                        if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
-                            mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
-                        } else {
-                            mediaId
-                        },
-                    )
+                    streamRepository.updateFormat(videoId)
                 }
             }
-            Logger.w("Stream", "Downloaded $mediaId")
-            return@Factory dataSpec.subrange(dataSpec.uriPositionOffset, chunkLength)
+            Logger.d("Stream", "Downloaded $mediaId")
+            return@Factory dataSpec
         }
         if (playerCache.isFullyCached(mediaId, dataSpec.position)) {
             if (dataSpec.position == 0L) {
                 coroutineScope.launch(Dispatchers.IO) {
-                    streamRepository.updateFormat(
-                        if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
-                            mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
-                        } else {
-                            mediaId
-                        },
-                    )
+                    streamRepository.updateFormat(videoId)
                 }
             }
-            Logger.w("Stream", "Cached $mediaId")
-            return@Factory dataSpec.subrange(dataSpec.uriPositionOffset, chunkLength)
+            Logger.d("Stream", "Cached $mediaId")
+            return@Factory dataSpec
         }
         var dataSpecReturn: DataSpec = dataSpec
         var resolved = false
+        check(Looper.myLooper() != Looper.getMainLooper()) { "Stream resolution requires a Media3 worker" }
         runBlocking(Dispatchers.IO) {
-            if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
-                val id = mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
-                streamRepository.getNewFormat(id).lastOrNull()?.let {
-                    val videoUrl = it.videoUrl
-                    if (videoUrl != null && it.expiredTime > now()) {
-                        Logger.d("Stream", videoUrl)
-                        Logger.w("Stream", "Video from cached format")
-                        dataSpecReturn = dataSpec.withUri(videoUrl.toUri()).subrange(dataSpec.uriPositionOffset, chunkLength)
-                        resolved = true
-                        return@runBlocking
-                    }
-                }
-                streamRepository
-                    .getStream(
-                        dataStoreManager,
-                        id,
-                        isDownloading = false,
-                        isVideo = true,
-                    ).lastOrNull()
-                    ?.let {
-                        Logger.d("Stream", it)
-                        Logger.w("Stream", "Video")
-                        dataSpecReturn = dataSpec.withUri(it.toUri()).subrange(dataSpec.uriPositionOffset, chunkLength)
-                        resolved = true
-                    }
-            } else {
-                streamRepository.getNewFormat(mediaId).lastOrNull()?.let {
-                    val audioUrl = it.audioUrl
-                    if (audioUrl != null && it.expiredTime > now()) {
-                        Logger.d("Stream", audioUrl)
-                        Logger.w("Stream", "Audio from cached format")
-                        dataSpecReturn = dataSpec.withUri(audioUrl.toUri()).subrange(dataSpec.uriPositionOffset, chunkLength)
-                        resolved = true
-                        return@runBlocking
-                    }
-                }
-                streamRepository
-                    .getStream(
-                        dataStoreManager,
-                        mediaId,
-                        isDownloading = false,
-                        isVideo = false,
-                    ).lastOrNull()
-                    ?.let {
-                        Logger.d("Stream", it)
-                        Logger.w("Stream", "Audio")
-                        dataSpecReturn = dataSpec.withUri(it.toUri()).subrange(dataSpec.uriPositionOffset, chunkLength)
-                        resolved = true
-                    }
+            val isVideo = mediaId.contains(MERGING_DATA_TYPE.VIDEO)
+            val resolvedUri =
+                resolvePlaybackStreamUri(
+                    videoId = videoId,
+                    isVideo = isVideo,
+                    isDownloading = false,
+                    dataStoreManager = dataStoreManager,
+                    streamRepository = streamRepository,
+                )
+            if (resolvedUri != null) {
+                dataSpecReturn = dataSpec.withUri(resolvedUri.toUri())
+                resolved = true
             }
         }
+        if (LiveStreamRegistry.isLive(videoId)) throw LiveStreamDetectedException(videoId)
         if (!resolved) {
             Logger.e("Stream", "Failed to resolve stream URL for $mediaId")
             throw java.io.IOException("Failed to resolve stream URL for $mediaId")
@@ -326,8 +314,105 @@ private fun provideResolvingDataSourceFactory(
     }
 }
 
+private const val VERIFIED_URL_CACHE_TTL_MS = 60_000L
+private const val STREAM_RESOLUTION_TIMEOUT_MS = 45_000L
+
+private val streamResolutionScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+private val inFlightStreamResolutions = ConcurrentHashMap<String, Deferred<String?>>()
+private val verifiedStreamUrlTimestamps = ConcurrentHashMap<String, Long>()
+
+internal fun clearVerifiedStreamUrlCache() {
+    verifiedStreamUrlTimestamps.clear()
+}
+
+internal suspend fun resolvePlaybackStreamUri(
+    videoId: String,
+    isVideo: Boolean,
+    isDownloading: Boolean,
+    dataStoreManager: DataStoreManager,
+    streamRepository: StreamRepository,
+): String? {
+    val repoId = System.identityHashCode(streamRepository)
+    val inFlightKey = "$repoId|$videoId|$isVideo|$isDownloading"
+    while (true) {
+        val existing = inFlightStreamResolutions[inFlightKey]
+        if (existing != null && existing.isActive) {
+            val result = withTimeoutOrNull(STREAM_RESOLUTION_TIMEOUT_MS) { existing.await() }
+            if (result != null) return result
+            if (!existing.isActive) return null
+        }
+
+        lateinit var created: Deferred<String?>
+        created =
+            streamResolutionScope.async(start = CoroutineStart.LAZY) {
+                try {
+                    resolvePlaybackStreamUriUncoalesced(
+                        repoId = repoId,
+                        videoId = videoId,
+                        isVideo = isVideo,
+                        isDownloading = isDownloading,
+                        dataStoreManager = dataStoreManager,
+                        streamRepository = streamRepository,
+                    )
+                } finally {
+                    withContext(NonCancellable) {
+                        inFlightStreamResolutions.remove(inFlightKey, created)
+                    }
+                }
+            }
+        val race = inFlightStreamResolutions.putIfAbsent(inFlightKey, created)
+        if (race == null) {
+            return withTimeoutOrNull(STREAM_RESOLUTION_TIMEOUT_MS) { created.await() }
+        } else {
+            created.cancel()
+        }
+    }
+}
+
+private suspend fun resolvePlaybackStreamUriUncoalesced(
+    repoId: Int,
+    videoId: String,
+    isVideo: Boolean,
+    isDownloading: Boolean,
+    dataStoreManager: DataStoreManager,
+    streamRepository: StreamRepository,
+): String? {
+    streamRepository.getNewFormat(videoId).lastOrNull()?.let { format ->
+        val rawUrl = if (isVideo) format.videoUrl else format.audioUrl
+        if (rawUrl != null && format.expiredTime > now()) {
+            val playbackUrl = buildPlaybackUrl(rawUrl, format.cpn)
+            val cacheKey = "$repoId|$playbackUrl"
+            val nowMs = System.currentTimeMillis()
+            val lastVerifiedAt = verifiedStreamUrlTimestamps[cacheKey]
+            if (lastVerifiedAt != null && nowMs - lastVerifiedAt < VERIFIED_URL_CACHE_TTL_MS) {
+                Logger.d("Stream", if (isVideo) "Video from recently verified cached format" else "Audio from recently verified cached format")
+                return playbackUrl
+            }
+            Logger.d("Stream", if (isVideo) "Video from cached format" else "Audio from cached format")
+            val is403Url = streamRepository.is403Url(playbackUrl).firstOrNull() != false
+            Logger.d("Stream", "is 403 $is403Url")
+            if (!is403Url) {
+                verifiedStreamUrlTimestamps[cacheKey] = nowMs
+                return playbackUrl
+            }
+            verifiedStreamUrlTimestamps.remove(cacheKey)
+        }
+    }
+    return streamRepository
+        .getStream(
+            dataStoreManager,
+            videoId,
+            isDownloading = isDownloading,
+            isVideo = isVideo,
+        ).lastOrNull()
+        ?.also { resolvedUrl ->
+            verifiedStreamUrlTimestamps["$repoId|$resolvedUrl"] = System.currentTimeMillis()
+            Logger.d("Stream", if (isVideo) "Video" else "Audio")
+        }
+}
+
 @UnstableApi
-private fun provideExtractorFactory(): ExtractorsFactory =
+internal fun provideExtractorFactory(): ExtractorsFactory =
     ExtractorsFactory {
         arrayOf(
             FlacExtractor(
@@ -346,85 +431,72 @@ private fun provideExtractorFactory(): ExtractorsFactory =
     }
 
 @UnstableApi
-private fun provideMediaSourceFactory(
+internal fun provideLiveStreamMediaSourceFactory(
     context: Context,
-    downloadCache: SimpleCache,
-    playerCache: SimpleCache,
     streamRepository: StreamRepository,
     dataStoreManager: DataStoreManager,
-    coroutineScope: CoroutineScope,
-): DefaultMediaSourceFactory =
-    DefaultMediaSourceFactory(
-        provideResolvingDataSourceFactory(
-            provideCacheDataSource(
-                downloadCache,
-                playerCache,
-                context,
-                dataStoreManager.getJVMProxy()?.let {
-                    Proxy(
-                        when (it.type) {
-                            DataStoreManager.ProxyType.PROXY_TYPE_HTTP -> Proxy.Type.HTTP
-                            DataStoreManager.ProxyType.PROXY_TYPE_SOCKS -> Proxy.Type.SOCKS
+    proxy: Proxy? = null,
+): HlsMediaSource.Factory =
+    HlsMediaSource.Factory(
+        liveStreamDataSourceFactory(provideHttpDataSourceFactory(context, proxy)) { videoId ->
+            runBlocking(Dispatchers.IO) {
+                streamRepository
+                    .getStream(
+                        dataStoreManager,
+                        videoId,
+                        isDownloading = false,
+                        isVideo = false,
+                    ).lastOrNull()
+            }
+        },
+    )
+
+@OptIn(UnstableApi::class)
+internal fun provideHttpDataSourceFactory(
+    context: Context,
+    proxy: Proxy? = null,
+): DataSource.Factory =
+    DefaultDataSource.Factory(
+        context,
+        GoogleVideoChunkedDataSource.Factory(
+            OkHttpDataSource.Factory(
+                OkHttpClient
+                    .Builder()
+                    .proxy(proxy)
+                    .addInterceptor { chain ->
+                        val request = chain.request()
+                        val started = System.nanoTime()
+                        try {
+                            chain.proceed(request).also { response ->
+                                Logger.d("PlaybackHttp", "${request.method} ${request.url.host} status=${response.code} durationMs=${(System.nanoTime() - started) / 1_000_000}")
+                            }
+                        } catch (e: java.io.IOException) {
+                            Logger.e("PlaybackHttp", "${request.method} ${request.url.host} failed", e)
+                            throw e
+                        }
+                    }
+                    .addInterceptor(
+                        HttpLoggingInterceptor().apply {
+                            level = HttpLoggingInterceptor.Level.NONE
                         },
-                        java.net.InetSocketAddress(it.host, it.port),
-                    )
-                },
+                    // Bound stalled I/O below without limiting the lifetime of an active stream.
+                    ).callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .connectTimeout(30.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .readTimeout(30.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .writeTimeout(30.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .build(),
             ),
-            downloadCache,
-            playerCache,
-            dataStoreManager,
-            streamRepository,
-            coroutineScope,
         ),
-        provideExtractorFactory(),
     )
 
 @OptIn(UnstableApi::class)
-private fun provideMergingMediaSource(
-    context: Context,
-    downloadCache: SimpleCache,
-    playerCache: SimpleCache,
-    streamRepository: StreamRepository,
-    coroutineScope: CoroutineScope,
-    dataStoreManager: DataStoreManager,
-): MergingMediaSourceFactory =
-    MergingMediaSourceFactory(
-        provideMediaSourceFactory(
-            context,
-            downloadCache,
-            playerCache,
-            streamRepository,
-            dataStoreManager,
-            coroutineScope,
-        ),
-        dataStoreManager,
-    )
-
-@OptIn(UnstableApi::class)
-private fun provideCacheDataSource(
+internal fun provideCacheDataSource(
     downloadCache: SimpleCache,
     playerCache: SimpleCache,
     context: Context,
     proxy: Proxy? = null,
 ): CacheDataSource.Factory {
-    val upstreamFactory =
-        DefaultDataSource.Factory(
-            context,
-            OkHttpDataSource.Factory(
-                OkHttpClient
-                    .Builder()
-                    .proxy(proxy)
-                    .addInterceptor(
-                        HttpLoggingInterceptor().apply {
-                            level = HttpLoggingInterceptor.Level.HEADERS
-                        },
-                    ).callTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .connectTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .readTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .writeTimeout(15.seconds.inWholeMilliseconds, java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .build(),
-            ),
-        )
+    val upstreamFactory = provideHttpDataSourceFactory(context, proxy)
     return CacheDataSource
         .Factory()
         .setCache(downloadCache)
@@ -433,7 +505,6 @@ private fun provideCacheDataSource(
                 .Factory()
                 .setCache(playerCache)
                 .setUpstreamDataSourceFactory(upstreamFactory)
-                .setCacheWriteDataSinkFactory(null)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR),
         ).setCacheWriteDataSinkFactory(null)
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)

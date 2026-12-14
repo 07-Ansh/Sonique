@@ -24,6 +24,7 @@ kotlin {
         namespace = "com.sonique.kotlinytmusicscraper"
         compileSdk = 36
         minSdk = 26
+        withHostTestBuilder {}.configure {}
     }
 
 

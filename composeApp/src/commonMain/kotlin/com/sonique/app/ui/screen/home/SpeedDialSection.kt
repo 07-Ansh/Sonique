@@ -151,7 +151,7 @@ fun SpeedDialSection(
                 }
             }
             "2_row" -> {
-                val chunks = data.contents.filterNotNull().chunked(6).filter { it.size == 6 }
+                val chunks = data.contents.filterNotNull().chunked(6)
                 if (chunks.isEmpty()) return
                 val pagerState = rememberPagerState(pageCount = { chunks.size })
 
@@ -209,7 +209,7 @@ fun SpeedDialSection(
                 }
             }
             "list" -> {
-                val chunks = data.contents.filterNotNull().chunked(4).filter { it.size == 4 }
+                val chunks = data.contents.filterNotNull().chunked(4)
                 if (chunks.isEmpty()) return
                 val pagerState = rememberPagerState(pageCount = { chunks.size })
 
@@ -303,7 +303,7 @@ fun SpeedDialSection(
                 }
             }
             else -> {
-                val chunks = data.contents.filterNotNull().chunked(9).filter { it.size == 9 }
+                val chunks = data.contents.filterNotNull().chunked(9)
                 if (chunks.isEmpty()) return
                 val pagerState = rememberPagerState(pageCount = { chunks.size })
                 HorizontalPager(

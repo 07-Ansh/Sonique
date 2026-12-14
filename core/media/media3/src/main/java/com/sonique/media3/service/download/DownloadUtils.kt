@@ -1,5 +1,11 @@
 package com.sonique.media3.service.download
 
+import android.os.Looper
+import androidx.media3.datasource.DataSource
+import com.sonique.media3.datasource.GoogleVideoChunkedDataSource
+import com.sonique.media3.di.PlaybackResourceProvider
+import com.sonique.media3.di.PlaybackResources
+import com.sonique.media3.di.resolvePlaybackStreamUri
 import android.content.Context
 import java.util.concurrent.TimeUnit
 import androidx.core.net.toUri
@@ -20,6 +26,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.sonique.common.MERGING_DATA_TYPE
 import com.sonique.domain.data.entities.DownloadState
+import com.sonique.domain.data.entities.SongEntity
 import com.sonique.domain.extension.now
 import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.mediaservice.handler.DownloadHandler
@@ -45,7 +52,7 @@ import java.util.concurrent.Executors
 @UnstableApi
 internal class DownloadUtils(
     private val context: Context,
-    private val playerCache: SimpleCache,
+    private val resources: PlaybackResourceProvider,
     private val downloadCache: SimpleCache,
     private val dataStoreManager: DataStoreManager,
     private val streamRepository: StreamRepository,
@@ -54,18 +61,25 @@ internal class DownloadUtils(
 ) : DownloadHandler {
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-    private val dataSourceFactory =
+    private val dataSourceFactory = DataSource.Factory {
+        DeferredDataSource { createDataSourceFactory(resources.await()).createDataSource() }
+    }
+
+    private fun createDataSourceFactory(ready: PlaybackResources): DataSource.Factory =
         ResolvingDataSource.Factory(
             CacheDataSource
                 .Factory()
-                .setCache(playerCache)
+                .setCache(ready.cache)
                 .setUpstreamDataSourceFactory(
-                    OkHttpDataSource.Factory(
-                        OkHttpClient
-                            .Builder()
-                            .connectTimeout(30, TimeUnit.SECONDS)
-                            .readTimeout(30, TimeUnit.SECONDS)
-                            .build(),
+                    GoogleVideoChunkedDataSource.Factory(
+                        OkHttpDataSource.Factory(
+                            OkHttpClient
+                                .Builder()
+                                .proxy(ready.proxy)
+                                .connectTimeout(30, TimeUnit.SECONDS)
+                                .readTimeout(30, TimeUnit.SECONDS)
+                                .build(),
+                        ),
                     ),
                 ),
         ) { dataSpec ->
@@ -74,59 +88,19 @@ internal class DownloadUtils(
             Logger.w("Stream", mediaId.startsWith(MERGING_DATA_TYPE.VIDEO).toString())
             var dataSpecReturn: DataSpec = dataSpec
             var resolved = false
+            check(Looper.myLooper() != Looper.getMainLooper()) { "Download resolution requires a Media3 worker" }
             runBlocking(Dispatchers.IO) {
-                if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
-                    val id = mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
-                    streamRepository.getNewFormat(id).lastOrNull()?.let {
-                        val videoUrl = it.videoUrl
-                        if (videoUrl != null && it.expiredTime > now()) {
-                            Logger.d("Stream", videoUrl)
-                            Logger.w("Stream", "Video from format")
-                            val is403Url = streamRepository.is403Url(videoUrl).firstOrNull() != false
-                            if (!is403Url) {
-                                dataSpecReturn = dataSpec.withUri(videoUrl.toUri())
-                                resolved = true
-                                return@runBlocking
-                            }
-                        }
-                    }
-                    streamRepository
-                        .getStream(
-                            dataStoreManager,
-                            id,
-                            isDownloading = true,
-                            true,
-                        ).lastOrNull()
-                        ?.let {
-                            dataSpecReturn = dataSpec.withUri(it.toUri())
-                            resolved = true
-                        }
-                } else {
-                    streamRepository.getNewFormat(mediaId).firstOrNull()?.let {
-                        val audioUrl = it.audioUrl
-                        if (audioUrl != null && it.expiredTime > now()) {
-                            Logger.d("Stream", audioUrl)
-                            Logger.w("Stream", "Audio from format")
-                            val is403Url = streamRepository.is403Url(audioUrl).firstOrNull() != false
-                            if (!is403Url) {
-                                dataSpecReturn = dataSpec.withUri(audioUrl.toUri())
-                                resolved = true
-                                return@runBlocking
-                            }
-                        }
-                    }
-                    val streamUrl = streamRepository
-                        .getStream(
-                            dataStoreManager,
-                            mediaId,
-                            isDownloading = true,
-                            isVideo = false,
-                        ).firstOrNull()
-                    
-                    if (streamUrl != null) {
-                        dataSpecReturn = dataSpec.withUri(streamUrl.toUri())
-                        resolved = true
-                    }
+                val isVideo = mediaId.contains(MERGING_DATA_TYPE.VIDEO)
+                val videoId = mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
+                resolvePlaybackStreamUri(
+                    videoId = videoId,
+                    isVideo = isVideo,
+                    isDownloading = true,
+                    dataStoreManager = dataStoreManager,
+                    streamRepository = streamRepository,
+                )?.let { resolvedUrl ->
+                    dataSpecReturn = dataSpec.withUri(resolvedUrl.toUri())
+                    resolved = true
                 }
             }
             if (!resolved) {
@@ -155,6 +129,10 @@ internal class DownloadUtils(
                     context = context,
                     notificationHelper = downloadNotificationHelper,
                     nextNotificationId = MusicDownloadService.NOTIFICATION_ID + 1,
+                    scope = coroutineScope,
+                    isSmartDownload = { videoId ->
+                        songRepository.getSongById(videoId).lastOrNull()?.category == SongEntity.SMART_DOWNLOAD
+                    },
                 ),
             )
         }
@@ -335,7 +313,13 @@ internal class DownloadUtils(
                         }
                         when (download.state) {
                             Download.STATE_COMPLETED -> {
-                                playerCache.removeResource(id)
+                                coroutineScope.launch {
+                                    try { resources.await().cache.removeResource(id) }
+                                    catch (e: Exception) {
+                                        if (e is kotlinx.coroutines.CancellationException) throw e
+                                        Logger.e("Download", "Completed download cache cleanup failed", e)
+                                    }
+                                }
                             }
 
                             Download.STATE_DOWNLOADING -> {

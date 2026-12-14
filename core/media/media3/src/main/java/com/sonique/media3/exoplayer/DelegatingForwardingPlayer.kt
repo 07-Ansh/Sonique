@@ -5,6 +5,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.FlagSet
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -69,6 +70,12 @@ internal class DelegatingForwardingPlayer(
          * default to [seekToPrevious] if the distinction is irrelevant.
          */
         fun seekToPreviousMediaItem() = seekToPrevious()
+
+        fun play()
+
+        fun pause()
+
+        fun setPlayWhenReady(playWhenReady: Boolean)
     }
 
     /**
@@ -76,6 +83,14 @@ internal class DelegatingForwardingPlayer(
      * When null, all navigation methods fall back to the underlying ExoPlayer (single-item behavior).
      */
     var playlistNavigationProvider: PlaylistNavigationProvider? = null
+
+    /** Session commands can arrive while the idle delegate is still waiting for saved settings. */
+    var prepareWhenReady: (() -> Unit)? = null
+
+    override fun prepare() {
+        val prepare = prepareWhenReady
+        if (prepare != null) prepare() else super.prepare()
+    }
 
 
     /**
@@ -201,7 +216,7 @@ internal class DelegatingForwardingPlayer(
             try {
                 player.clearVideoSurface()
             } catch (e: Exception) {
-                Logger.w(TAG, "Error clearing video surface from old delegate: ${e.message}")
+                Logger.w(TAG, "Error clearing video surface from old delegate: ${e::class.simpleName}")
             }
         }
     }
@@ -313,6 +328,21 @@ internal class DelegatingForwardingPlayer(
         }
     }
 
+    override fun play() {
+        val nav = playlistNavigationProvider
+        if (nav != null) nav.play() else super.play()
+    }
+
+    override fun pause() {
+        val nav = playlistNavigationProvider
+        if (nav != null) nav.pause() else super.pause()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        val nav = playlistNavigationProvider
+        if (nav != null) nav.setPlayWhenReady(playWhenReady) else super.setPlayWhenReady(playWhenReady)
+    }
+
     // NOTE: Do NOT override getMediaItemCount() or getCurrentMediaItemIndex() here.
     // These must remain consistent with the underlying ExoPlayer's Timeline (1 item, index 0).
     // Media3's PlayerWrapper.createPositionInfo() validates that currentMediaItemIndex < timeline.windowCount.
@@ -345,7 +375,7 @@ internal class DelegatingForwardingPlayer(
             try {
                 super.removeListener(listener)
             } catch (e: Exception) {
-                Logger.w(TAG, "Error removing listener during swap: ${e.message}")
+                Logger.w(TAG, "Error removing listener during swap: ${e::class.simpleName}")
             }
         }
 
@@ -398,8 +428,20 @@ internal class DelegatingForwardingPlayer(
                 listener.onMediaItemTransition(mediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
                 listener.onMediaMetadataChanged(metadata)
                 listener.onAvailableCommandsChanged(commands)
+                // A precached delegate may already be READY when listeners attach. Publish
+                // its complete state so remote controllers do not retain the old ENDED state.
+                listener.onTimelineChanged(player.currentTimeline, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
+                listener.onPlaybackStateChanged(playbackState)
+                listener.onPlayWhenReadyChanged(player.playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                listener.onIsPlayingChanged(player.isPlaying)
+                listener.onEvents(this, Player.Events(FlagSet.Builder().addAll(
+                    Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_AVAILABLE_COMMANDS_CHANGED,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED,
+                ).build()))
             } catch (e: Exception) {
-                Logger.w(TAG, "Error notifying listener about media item change: ${e.message}")
+                Logger.w(TAG, "Error notifying listener about media item change: ${e::class.simpleName}")
             }
         }
     }

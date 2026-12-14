@@ -78,7 +78,7 @@ interface MediaPlayerHandler {
     fun resetCrossfade()
 
      
-    fun shufflePlaylist(randomTrackIndex: Int = 0)
+    fun shufflePlaylist(firstRowId: Int = 0)
 
     fun loadMore()
 
@@ -92,6 +92,8 @@ interface MediaPlayerHandler {
     suspend fun moveItemUp(position: Int)
 
     suspend fun moveItemDown(position: Int)
+
+    suspend fun moveItemToPlayNext(position: Int) = Unit
 
     fun addFirstMediaItemToIndex(
         mediaItem: GenericMediaItem?,
@@ -145,7 +147,13 @@ interface MediaPlayerHandler {
      
     fun mayBeNormalizeVolume()
 
-    fun mayBeSaveRecentSong(runBlocking: Boolean = false)
+    fun attach()
+
+    fun cancelPendingRestoration()
+
+    suspend fun restoreQueueAndPlay(): Boolean = false
+
+    fun mayBeSaveRecentSong()
 
     fun mayBeSavePlaybackState()
 
@@ -179,6 +187,8 @@ sealed class PlayerEvent {
 
     data object Previous : PlayerEvent()
 
+    data object SkipToPrevious : PlayerEvent()
+
     data object Shuffle : PlayerEvent()
 
     data object Repeat : PlayerEvent()
@@ -210,6 +220,7 @@ sealed class SimpleMediaState {
 
     data class Progress(
         val progress: Long,
+        val isSeek: Boolean = false,
     ) : SimpleMediaState()
 
     data class Buffering(

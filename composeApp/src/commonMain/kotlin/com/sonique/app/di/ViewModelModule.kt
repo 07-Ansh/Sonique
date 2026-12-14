@@ -68,6 +68,7 @@ val viewModelModule =
             LibraryDynamicPlaylistViewModel(
                 get(),
                 get(),
+                get(),
             )
         }
         viewModel {
@@ -78,6 +79,7 @@ val viewModelModule =
         }
         viewModel {
             HomeViewModel(
+                get(),
                 get(),
                 get(),
             )

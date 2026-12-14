@@ -258,7 +258,7 @@ fun HomeScreen(
                     paletteState.generate(bitmap)
                 }
             } catch (e: Exception) {
-                Logger.e("HomeScreen", "Failed to extract dominant color: ${e.message}")
+                Logger.e("HomeScreen", "Failed to extract dominant color: ${e::class.simpleName}")
             }
         }
     }
@@ -439,52 +439,57 @@ fun HomeScreen(
                                 }
                             }
 
+                            speedDialData?.takeIf { it.contents.isNotEmpty() }?.let { speedDial ->
+                                item(key = "speed_dial_section") {
+                                    SpeedDialSection(
+                                        navController = navController,
+                                        data = speedDial,
+                                        onPlayClick = { content ->
+                                            if (content is com.sonique.domain.data.model.home.Content) {
+                                                val firstQueue = content.toTrack()
+                                                viewModel.setQueueData(
+                                                    com.sonique.domain.mediaservice.handler.QueueData.Data(
+                                                        listTracks = arrayListOf(firstQueue),
+                                                        firstPlayedTrack = firstQueue,
+                                                        playlistId = "RDAMVM${content.videoId}",
+                                                        playlistName = content.title,
+                                                        playlistType = com.sonique.domain.mediaservice.handler.PlaylistType.RADIO,
+                                                        continuation = null,
+                                                    )
+                                                )
+                                                viewModel.loadMediaItem(
+                                                    firstQueue,
+                                                    com.sonique.common.Config.SONG_CLICK,
+                                                )
+                                            }
+                                        },
+                                        onPlayAll = {
+                                            val tracks = speedDial.contents.filterNotNull().map { it.toTrack() }
+                                            val firstTrack = tracks.firstOrNull()
+                                            if (firstTrack != null) {
+                                                viewModel.setQueueData(
+                                                    com.sonique.domain.mediaservice.handler.QueueData.Data(
+                                                        listTracks = ArrayList(tracks),
+                                                        firstPlayedTrack = firstTrack,
+                                                        playlistId = null,
+                                                        playlistName = "Continue Listening",
+                                                        playlistType = com.sonique.domain.mediaservice.handler.PlaylistType.PLAYLIST,
+                                                        continuation = null,
+                                                    )
+                                                )
+                                                viewModel.loadMediaItem(
+                                                    firstTrack,
+                                                    com.sonique.common.Config.PLAYLIST_CLICK,
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
                             itemsIndexed(homeData, key = { index, item -> item.hashCode() + index }) { index, item ->
-                                if (index == 0) {
-                                     SpeedDialSection(
-                                         navController = navController,
-                                         data = speedDialData ?: com.sonique.domain.data.model.home.HomeItem(title = "Continue Listening", contents = listOf()),
-                                         onPlayClick = { content ->
-                                             if (content is com.sonique.domain.data.model.home.Content) {
-                                                 val firstQueue = content.toTrack()
-                                                 viewModel.setQueueData(
-                                                     com.sonique.domain.mediaservice.handler.QueueData.Data(
-                                                         listTracks = arrayListOf(firstQueue),
-                                                         firstPlayedTrack = firstQueue,
-                                                         playlistId = "RDAMVM${content.videoId}",
-                                                         playlistName = content.title,
-                                                         playlistType = com.sonique.domain.mediaservice.handler.PlaylistType.RADIO,
-                                                         continuation = null,
-                                                     )
-                                                 )
-                                                 viewModel.loadMediaItem(
-                                                     firstQueue,
-                                                     com.sonique.common.Config.SONG_CLICK,
-                                                 )
-                                             }
-                                         },
-                                         onPlayAll = {
-                                             val currentData = speedDialData ?: com.sonique.domain.data.model.home.HomeItem(title = "Continue Listening", contents = listOf())
-                                             val tracks = currentData.contents.filterNotNull().map { it.toTrack() }
-                                             val firstTrack = tracks.firstOrNull()
-                                             if (firstTrack != null) {
-                                                 viewModel.setQueueData(
-                                                     com.sonique.domain.mediaservice.handler.QueueData.Data(
-                                                         listTracks = ArrayList(tracks),
-                                                         firstPlayedTrack = firstTrack,
-                                                         playlistId = null,
-                                                         playlistName = "Continue Listening",
-                                                         playlistType = com.sonique.domain.mediaservice.handler.PlaylistType.PLAYLIST,
-                                                         continuation = null,
-                                                     )
-                                                 )
-                                                 viewModel.loadMediaItem(
-                                                     firstTrack,
-                                                     com.sonique.common.Config.PLAYLIST_CLICK,
-                                                 )
-                                             }
-                                         }
-                                     )
+                                if (speedDialData?.contents?.isNotEmpty() == true && item.title.equals("Listen again", ignoreCase = true)) {
+                                    // Already presented prominently in speed dial section
                                 } else {
                                     HomeItem(
                                         navController = navController,

@@ -150,7 +150,7 @@ internal fun parseMixedContent(
                                             Logger.i("parse_mixed_content", "Removed last artist")
                                         }.onFailure {
                                             Logger.e("parse_mixed_content", "Failed to remove last artist")
-                                            it.printStackTrace()
+                                            com.sonique.logger.Logger.e("HomeParser", "Operation failed", it)
                                         }
                                 }
                                 Logger.w("Song", ytItem.toString())
@@ -207,7 +207,7 @@ internal fun parseMixedContent(
                                             Logger.i("parse_mixed_content", "Removed last artist")
                                         }.onFailure {
                                             Logger.e("parse_mixed_content", "Failed to remove last artist")
-                                            it.printStackTrace()
+                                            com.sonique.logger.Logger.e("HomeParser", "Operation failed", it)
                                         }
                                 }
                                 if (ytItem != null) {
@@ -792,7 +792,7 @@ internal fun parseNewRelease(
                                 Logger.i("parse_mixed_content", "Removed last artist")
                             }.onFailure {
                                 Logger.e("parse_mixed_content", "Failed to remove last artist")
-                                it.printStackTrace()
+                                com.sonique.logger.Logger.e("HomeParser", "Operation failed", it)
                             }
                     }
                     Content(

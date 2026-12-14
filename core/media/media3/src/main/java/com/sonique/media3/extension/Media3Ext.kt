@@ -5,7 +5,10 @@ import android.os.Bundle
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.session.CommandButton
 import androidx.media3.session.SessionCommand
 import com.sonique.common.MEDIA_CUSTOM_COMMAND
@@ -13,6 +16,7 @@ import com.sonique.common.MERGING_DATA_TYPE
 import com.sonique.domain.data.entities.SongEntity
 import com.sonique.domain.data.model.browse.album.Track
 import com.sonique.domain.data.player.GenericCommandButton
+import com.sonique.domain.data.player.PlayerConstants
 import com.sonique.domain.mediaservice.handler.RepeatState
 import com.sonique.domain.utils.connectArtists
 import com.sonique.domain.utils.isVideoThumbnailUrl
@@ -110,6 +114,15 @@ fun List<Track>.toMediaItems(): List<MediaItem> {
 }
 
 @UnstableApi
+fun Cache.isFullyCached(
+    key: String,
+    position: Long,
+): Boolean {
+    val total = ContentMetadata.getContentLength(getContentMetadata(key))
+    return total > 0L && position < total && isCached(key, 0L, total)
+}
+
+@UnstableApi
 fun MediaItem.isSong(): Boolean = this.mediaMetadata.description?.contains(MERGING_DATA_TYPE.SONG) == true
 
 @UnstableApi
@@ -191,5 +204,14 @@ fun GenericCommandButton.toCommandButton(context: Context): CommandButton =
                     ),
                 ).build()
         }
+    }
+
+internal fun mapPlaybackErrorCode(errorCode: Int): Int =
+    when (errorCode) {
+        PlaybackException.ERROR_CODE_TIMEOUT -> PlayerConstants.ERROR_CODE_TIMEOUT
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> PlayerConstants.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> PlayerConstants.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> PlayerConstants.ERROR_CODE_IO_BAD_HTTP_STATUS
+        else -> errorCode
     }
 

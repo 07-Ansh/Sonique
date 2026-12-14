@@ -23,6 +23,7 @@ kotlin {
         namespace = "com.sonique.data"
         compileSdk = 36
         minSdk = 26
+        withHostTestBuilder {}.configure {}
     }
 
     room {

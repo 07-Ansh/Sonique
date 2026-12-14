@@ -117,7 +117,7 @@ internal object KuromojiDictionary {
                 staging.deleteRecursively()
                 throw cancellation
             } catch (failure: Exception) {
-                Logger.e(TAG, "Japanese dictionary download failed: ${failure.message}")
+                Logger.e(TAG, "Japanese dictionary download failed: ${failure::class.simpleName}")
                 staging.deleteRecursively()
                 Result.failure(failure)
             } finally {

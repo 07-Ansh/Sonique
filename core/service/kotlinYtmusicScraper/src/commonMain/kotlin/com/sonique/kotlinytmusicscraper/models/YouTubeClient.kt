@@ -63,9 +63,12 @@ data class YouTubeClient(
         val ANDROID =
             YouTubeClient(
                 clientName = "ANDROID",
-                clientVersion = "17.13.3",
+                clientVersion = "21.26.364",
                 api_key = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w",
-                userAgent = USER_AGENT_ANDROID,
+                userAgent = "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+                osName = "Android",
+                osVersion = "11",
+                xClientName = 3,
             )
 
         val WEB =
@@ -79,7 +82,7 @@ data class YouTubeClient(
         val WEB_REMIX =
             YouTubeClient(
                 clientName = "WEB_REMIX",
-                clientVersion = "1.20250310.01.00",
+                clientVersion = "1.20260304.03.00",
                 api_key = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30",
                 userAgent = USER_AGENT_WEB,
                 referer = REFERER_YOUTUBE_MUSIC,

@@ -14,6 +14,7 @@ kotlin {
         namespace = "com.sonique.ktorext"
         compileSdk = 36
         minSdk = 26
+        withHostTestBuilder {}.configure {}
     }
 
     sourceSets {

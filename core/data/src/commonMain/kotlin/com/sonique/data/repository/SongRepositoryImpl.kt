@@ -7,6 +7,7 @@ import com.sonique.data.extension.getFullDataFromDB
 import com.sonique.data.mapping.toListTrack
 import com.sonique.data.mapping.toSongItemForDownload
 import com.sonique.data.mapping.toWatchEndpoint
+import com.sonique.domain.data.entities.DownloadState
 import com.sonique.domain.data.entities.QueueEntity
 import com.sonique.domain.data.entities.SongEntity
 import com.sonique.domain.data.entities.SongInfoEntity
@@ -14,6 +15,7 @@ import com.sonique.domain.data.model.browse.album.Track
 import com.sonique.domain.data.model.download.DownloadProgress
 import com.sonique.domain.data.model.streams.YouTubeWatchEndpoint
 import com.sonique.domain.manager.DataStoreManager
+import com.sonique.domain.mediaservice.handler.DownloadHandler
 import com.sonique.domain.repository.SongRepository
 import com.sonique.domain.utils.Resource
 import com.sonique.domain.utils.toHighResThumbnailUrl
@@ -24,6 +26,7 @@ import com.sonique.kotlinytmusicscraper.models.response.LikeStatus
 import com.sonique.kotlinytmusicscraper.pages.NextPage
 import com.sonique.kotlinytmusicscraper.parser.getPlaylistContinuation
 import com.sonique.logger.Logger
+import org.koin.mp.KoinPlatform.getKoin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
@@ -163,6 +166,62 @@ internal class SongRepositoryImpl(
 
     override fun getMostPlayedSongs(): Flow<List<SongEntity>> = localDataSource.getMostPlayedSongs()
 
+    private val downloadHandler: DownloadHandler
+        get() = getKoin().get()
+
+    override suspend fun runSmartDownloads(count: Int): Int =
+        withContext(Dispatchers.IO) {
+            val mark = SongEntity.SMART_DOWNLOAD
+            // Marks on songs that are no longer downloaded, or that the user now keeps, come off
+            // first, so neither counts toward the limit nor gets removed below.
+            localDataSource.clearCategoryFromNotDownloaded(mark)
+            localDataSource.clearCategoryFromClaimed(mark)
+
+            val topCandidates = localDataSource.getTopPlayedSongsForSmartDownloads(count * 2)
+            val top = mutableListOf<SongEntity>()
+            for (song in topCandidates) {
+                if (top.size >= count) break
+                // Downloaded or downloading without the mark: user downloaded it themselves
+                if (song.downloadState != DownloadState.STATE_NOT_DOWNLOADED && song.category != mark) continue
+                top += song
+            }
+
+            var queued = 0
+            top.filter { it.downloadState == DownloadState.STATE_NOT_DOWNLOADED }.forEach { song ->
+                if (localDataSource.updateSongCategory(mark, song.videoId) > 0) {
+                    downloadHandler.downloadTrack(song.videoId, song.title, song.thumbnails.orEmpty())
+                    queued++
+                }
+            }
+
+            // FIFO: the oldest marked download goes first, but never one still in today's top list
+            val keep = top.mapTo(HashSet()) { it.videoId }
+            val marked = localDataSource.getSongsByCategory(mark)
+            var removed = 0
+            for (song in marked) {
+                if (marked.size - removed <= count) break
+                if (song.videoId in keep) continue
+                localDataSource.updateSongCategory(null, song.videoId)
+                downloadHandler.removeDownload(song.videoId)
+                removed++
+            }
+            Logger.d(TAG, "Smart downloads: ${top.size} kept, $queued queued, $removed removed")
+            queued
+        }
+
+    override suspend fun clearSmartDownloads() {
+        withContext(Dispatchers.IO) {
+            val mark = SongEntity.SMART_DOWNLOAD
+            localDataSource.clearCategoryFromClaimed(mark)
+            val marked = localDataSource.getSongsByCategory(mark)
+            for (song in marked) {
+                localDataSource.updateSongCategory(null, song.videoId)
+                downloadHandler.removeDownload(song.videoId)
+            }
+            Logger.d(TAG, "Smart downloads cleared: ${marked.size} songs removed")
+        }
+    }
+
     override suspend fun updateDownloadState(
         videoId: String,
         downloadState: Int,
@@ -225,7 +284,7 @@ internal class SongRepositoryImpl(
                             newContinuation = next.continuation
                             emit(Pair(data.toListTrack(), newContinuation))
                         }.onFailure { exception ->
-                            exception.printStackTrace()
+                            com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", exception)
                             emit(Pair(null, null))
                         }
                 } else {
@@ -258,7 +317,7 @@ internal class SongRepositoryImpl(
                                 ),
                             )
                         }.onFailure {
-                            Logger.e(TAG, "getContinueTrack -> Error: ${it.message}")
+                            Logger.e(TAG, "getContinueTrack -> Error: ${it::class.simpleName}")
                             emit(Pair(null, null))
                         }
                 }
@@ -295,7 +354,7 @@ internal class SongRepositoryImpl(
                             song,
                         )
                     }.onFailure {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                         emit(getSongInfoEntity(videoId).lastOrNull())
                     }
             }
@@ -310,7 +369,7 @@ internal class SongRepositoryImpl(
                     .onSuccess {
                         if (it == LikeStatus.LIKE) emit(true) else emit(false)
                     }.onFailure {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                         emit(false)
                     }
             }
@@ -327,7 +386,7 @@ internal class SongRepositoryImpl(
                             Logger.d(TAG, "Liked -> Success: $it")
                             emit(it)
                         }.onFailure {
-                            it.printStackTrace()
+                            com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                             emit(0)
                         }
                 }
@@ -345,7 +404,7 @@ internal class SongRepositoryImpl(
                             Logger.d(TAG, "Liked -> Success: $it")
                             emit(it)
                         }.onFailure {
-                            it.printStackTrace()
+                            com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                             emit(0)
                         }
                 }
@@ -385,7 +444,7 @@ internal class SongRepositoryImpl(
                         val nextContinuation = next.continuation
                         emit(Resource.Success<Pair<List<Track>, String?>>(Pair(data.toListTrack().toList(), nextContinuation)))
                     }.onFailure { exception ->
-                        exception.printStackTrace()
+                        com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", exception)
                         emit(Resource.Error<Pair<List<Track>, String?>>(exception.message.toString()))
                     }
             }
@@ -399,7 +458,7 @@ internal class SongRepositoryImpl(
                     .onSuccess { next ->
                         emit(Resource.Success(Pair(next.items.toListTrack(), next.continuation)))
                     }.onFailure {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("SongRepositoryImpl", "Operation failed", it)
                         emit(Resource.Error(it.message ?: "Error"))
                     }
             }
@@ -463,7 +522,7 @@ internal class SongRepositoryImpl(
 
             Logger.d(TAG, "No verified audio match found for video $cleanVideoId ('$title'). Preserving original video thumbnail.")
         } catch (e: Exception) {
-            Logger.e(TAG, "Failed to resolve audio artwork for $videoId: ${e.message}")
+            Logger.e(TAG, "Failed to resolve audio artwork for $videoId: ${e::class.simpleName}")
         }
         null
     }

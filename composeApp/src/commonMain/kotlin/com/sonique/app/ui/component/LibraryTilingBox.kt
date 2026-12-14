@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
@@ -45,6 +46,7 @@ import com.sonique.app.ui.theme.typo
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import sonique.composeapp.generated.resources.Res
+import sonique.composeapp.generated.resources.cached_songs
 import sonique.composeapp.generated.resources.downloaded
 import sonique.composeapp.generated.resources.liked
 import sonique.composeapp.generated.resources.playlists
@@ -61,6 +63,8 @@ fun LibraryTilingBox(
 ) {
     val listItem =
         listOf(
+            LibraryTilingState.Cached,
+            LibraryTilingState.Downloaded,
             LibraryTilingState.YouTubePlaylists,
             LibraryTilingState.YouTubeAlbums,
             LibraryTilingState.MixForYou,
@@ -80,6 +84,10 @@ fun LibraryTilingBox(
                 state,
                 onClick = {
                     when (state) {
+                        LibraryTilingState.Cached -> {
+                            onDynamicPlaylistClick(LibraryDynamicPlaylistType.Cached.toStringParams())
+                        }
+
                         LibraryTilingState.Favorite -> {
                             onNavigate(LibraryChipType.FAVORITE_PLAYLIST)
                         }
@@ -159,6 +167,13 @@ data class LibraryTilingState(
     val iconColor: Color,
 ) {
     companion object {
+        val Cached =
+            LibraryTilingState(
+                title = Res.string.cached_songs,
+                containerColor = Color(0xFF2C2C2C),
+                icon = Icons.Default.Storage,
+                iconColor = musica_accent,
+            )
         val Favorite =
             LibraryTilingState(
                 title = Res.string.liked,

@@ -52,7 +52,7 @@ actual suspend fun saveImageToDevice(
             }
             true
         }.getOrElse { error ->
-            Logger.e(TAG, "Could not save $fileName to gallery: ${error.message}")
+            Logger.e(TAG, "Could not save $fileName to gallery: ${error::class.simpleName}")
             false
         }
     }
@@ -80,7 +80,7 @@ actual suspend fun shareImage(
             context.startActivity(chooser)
             true
         }.getOrElse { error ->
-            Logger.e(TAG, "Could not share $fileName: ${error.message}")
+            Logger.e(TAG, "Could not share $fileName: ${error::class.simpleName}")
             false
         }
     }

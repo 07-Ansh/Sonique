@@ -50,13 +50,9 @@ import com.sonique.domain.repository.PlaylistRepository
 import com.sonique.domain.repository.SongRepository
 import com.sonique.domain.repository.StreamRepository
 import com.sonique.domain.repository.UpdateRepository
-import com.sonique.domain.data.entities.TranslatedLyricsEntity
 import com.sonique.domain.utils.Resource
 import com.sonique.domain.utils.toListName
-import com.sonique.domain.utils.toLyrics
-import com.sonique.domain.utils.toLyricsEntity
 import com.sonique.domain.utils.toSongEntity
-import com.sonique.domain.utils.toSyncedLyrics
 import com.sonique.domain.utils.toTrack
 import com.sonique.domain.utils.isVideoThumbnailUrl
 import com.sonique.domain.utils.toHighResThumbnailUrl
@@ -67,10 +63,14 @@ import com.sonique.app.expect.preloadImage
 import com.sonique.app.expect.getDownloadFolderPath
 import com.sonique.app.expect.ui.toByteArray
 import com.sonique.app.getPlatform
+import com.sonique.app.expect.isOnUnmeteredNetwork
+import com.sonique.domain.extension.nowEpochMillis
+import kotlin.time.Duration.Companion.days
 import com.sonique.app.utils.VersionManager
 import com.sonique.app.viewModel.base.BaseViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
@@ -97,7 +97,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import sonique.composeapp.generated.resources.Res
 import sonique.composeapp.generated.resources.added_to_queue
@@ -355,9 +354,6 @@ class SharedViewModel(
         .map { it ?: "list" }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "list")
 
-    val playerScreenStyle: StateFlow<String> = dataStoreManager.playerScreenStyle
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "modern")
-
     val liquidGlassGlassiness: StateFlow<Float> = dataStoreManager.liquidGlassGlassiness
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0.5f)
 
@@ -371,6 +367,12 @@ class SharedViewModel(
     val shareSavedLyrics: StateFlow<Boolean> get() = _shareSavedLyrics
 
     private val viewModelInitTimestamp = TimeSource.Monotonic.markNow()
+
+    private val lyricsCoordinator by lazy {
+        LyricsCoordinator(viewModelScope, RepositoryLyricsBackend(dataStoreManager, lyricsCanvasRepository), ::activeLyricsVideoId) { request, lyrics, translated, provider ->
+            updateLyrics(request.videoId, request.duration, lyrics, translated, provider)
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -458,6 +460,7 @@ class SharedViewModel(
                 .collectLatest { state ->
                     Logger.w(tag, "NowPlayingState is $state")
                     canvasJob?.cancel()
+                    if (activeLyricsVideoId() != state.mediaItem.mediaId.removePrefix("Video")) lyricsCoordinator.cancel()
                     _nowPlayingState.value = state
 
                     val videoId = if (state.mediaItem.isVideo()) {
@@ -648,6 +651,7 @@ class SharedViewModel(
         checkAllDownloadingSongs()
         checkAllDownloadingPlaylists()
         checkAllDownloadingLocalPlaylists()
+        runSmartDownloadsIfDue()
         
         runWorker()
     }
@@ -704,7 +708,7 @@ class SharedViewModel(
                         }
 
                         else -> {
-                            log("Get canvas error: ${response.message}", LogLevel.WARN)
+                            log("Get canvas error: ${response::class.simpleName}", LogLevel.WARN)
                             val cachedUrl = nowPlayingState.value?.songEntity?.canvasUrl
                             if (currentMediaId == cleanTargetId && !cachedUrl.isNullOrBlank()) {
                                 _nowPlayingScreenData.update {
@@ -819,25 +823,6 @@ class SharedViewModel(
         }
     }
 
-    private fun getSavedLyrics(track: Track) {
-        viewModelScope.launch {
-            lyricsCanvasRepository.getSavedLyrics(track.videoId).cancellable().collectLatest { lyrics ->
-                if (lyrics != null) {
-                    val lyricsData = lyrics.toLyrics()
-                    Logger.d(tag, "Saved Lyrics $lyricsData")
-                    updateLyrics(
-                        track.videoId,
-                        track.durationSeconds ?: 0,
-                        lyricsData,
-                        false,
-                        LyricsProvider.OFFLINE,
-                    )
-                    getAITranslationLyrics(track.videoId, lyricsData)
-                }
-            }
-        }
-    }
-
     fun loadSharedMediaItem(videoId: String) {
         viewModelScope.launch {
             streamRepository.getFullMetadata(videoId).collectLatest { response ->
@@ -872,27 +857,26 @@ class SharedViewModel(
         index: Int? = null,
     ) {
         viewModelScope.launch {
-            quality = dataStoreManager.quality.first()
-            mediaPlayerHandler.clearMediaItems()
-            songRepository.insertSong(track.toSongEntity()).lastOrNull()?.let {
-
-                songRepository
-                    .getSongById(track.videoId)
-                    .collect { songEntity ->
-                        if (songEntity != null) {
+            withContext(Dispatchers.Main.immediate) {
+                mediaPlayerHandler.addMediaItem(track.toGenericMediaItem(), playWhenReady = type != RECOVER_TRACK_QUEUE)
+            }
+            launch(Dispatchers.IO) {
+                quality = dataStoreManager.quality.first()
+                songRepository.insertSong(track.toSongEntity()).firstOrNull()?.let {
+                    songRepository
+                        .getSongById(track.videoId)
+                        .firstOrNull()
+                        ?.let { songEntity ->
                             Logger.w("Check like", "loadMediaItemFromTrack ${songEntity.liked}")
                             _liked.value = songEntity.liked
                         }
-                    }
-            }
-            track.durationSeconds?.let {
-                songRepository.updateDurationSeconds(
-                    it,
-                    track.videoId,
-                )
-            }
-            withContext(Dispatchers.Main) {
-                mediaPlayerHandler.addMediaItem(track.toGenericMediaItem(), playWhenReady = type != RECOVER_TRACK_QUEUE)
+                }
+                track.durationSeconds?.let {
+                    songRepository.updateDurationSeconds(
+                        it,
+                        track.videoId,
+                    )
+                }
             }
 
             when (type) {
@@ -1091,6 +1075,20 @@ class SharedViewModel(
         }
     }
 
+    private fun runSmartDownloadsIfDue() {
+        if (getPlatform() != Platform.Android) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (dataStoreManager.smartDownloadsEnabled.first() != TRUE) return@launch
+            val nowMillis = nowEpochMillis()
+            val sinceLastRun = nowMillis - dataStoreManager.smartDownloadsLastRun.first()
+            if (sinceLastRun in 0 until 1.days.inWholeMilliseconds) return@launch
+            if (!isOnUnmeteredNetwork()) return@launch
+            val count = dataStoreManager.smartDownloadsCount.first()
+            songRepository.runSmartDownloads(count)
+            dataStoreManager.setSmartDownloadsLastRun(nowMillis)
+        }
+    }
+
     private fun getFormat(mediaId: String?) {
         if (mediaId != _format.value?.videoId && !mediaId.isNullOrEmpty()) {
             _format.value = null
@@ -1234,130 +1232,33 @@ class SharedViewModel(
 
     private fun updateLyrics(
         videoId: String,
-        duration: Int,  
+        duration: Int,
         lyrics: Lyrics?,
         isTranslatedLyrics: Boolean,
         lyricsProvider: LyricsProvider = LyricsProvider.LRCLIB,
     ) {
-        if (lyrics == null) {
-            _nowPlayingScreenData.update {
-                it.copy(
-                    lyricsData = null,
-                )
-            }
-            return
-        }
-
-        if (isTranslatedLyrics) {
-            val originalLyrics = _nowPlayingScreenData.value.lyricsData?.lyrics
-            val originalLines = originalLyrics?.lines
-            val lyricsLines = lyrics.lines
-            if (originalLyrics != null && originalLines != null && lyricsLines != null) {
-                var outOfSyncCount = 0
-
-                originalLines.forEach { originalLine ->
-                    val originalTime = originalLine.startTimeMs.toLongOrNull() ?: 0L
-                    val closestTranslatedLine =
-                        lyricsLines.minByOrNull {
-                            abs((it.startTimeMs.toLongOrNull() ?: 0L) - originalTime)
-                        }
-
-                    if (closestTranslatedLine != null) {
-                        val translatedTime = closestTranslatedLine.startTimeMs.toLongOrNull() ?: 0L
-                        val timeDiff = abs(originalTime - translatedTime)
-
-                        if (timeDiff > 1000L) {  
-                            outOfSyncCount++
-                        }
-                        if (closestTranslatedLine.words == originalLine.words) {
-                            outOfSyncCount++
-                        }
-                    }
-                }
-
-                if (outOfSyncCount > 5) {
-                    Logger.w(tag, "Translated lyrics out of sync: $outOfSyncCount lines with time diff > 1s")
-
-                    _nowPlayingScreenData.update {
-                        it.copy(
-                            lyricsData =
-                                it.lyricsData?.copy(
-                                    translatedLyrics = null,
-                                ),
-                        )
-                    }
-
-                    viewModelScope.launch {
-                        lyricsCanvasRepository.removeTranslatedLyrics(
-                            videoId,
-                            dataStoreManager.translationLanguage.first(),
-                        )
-                        log("Removed out-of-sync translated lyrics for $videoId")
-                    }
-
-                    return
-                }
-            }
-        }
-
-        val activeVideoId = _nowPlayingState.value?.songEntity?.videoId
-            ?: _nowPlayingState.value?.track?.videoId
-            ?: _nowPlayingState.value?.mediaItem?.mediaId?.removePrefix("Video")
-
-        if (activeVideoId == videoId || activeVideoId.isNullOrEmpty()) {
-            val track = _nowPlayingState.value?.track
-            when (isTranslatedLyrics) {
-                true -> {
-                    _nowPlayingScreenData.update {
-                        it.copy(
-                            lyricsData =
-                                it.lyricsData?.copy(
-                                    translatedLyrics = lyrics to lyricsProvider,
-                                ),
-                        )
-                    }
-
-                }
-
-                false -> {
-                    _nowPlayingScreenData.update {
-                        it.copy(
-                            lyricsData =
-                                NowPlayingScreenData.LyricsData(
-                                    lyrics = lyrics,
-                                    lyricsProvider = lyricsProvider,
-                                ),
-                        )
-                    }
-                     
-                    viewModelScope.launch {
-                        lyricsCanvasRepository.insertLyrics(
-                            LyricsEntity(
-                                videoId = videoId,
-                                error = false,
-                                lines = lyrics.lines,
-                                syncType = lyrics.syncType,
-                            ),
-                        )
-                    }
-
-                }
-            }
+        if (activeLyricsVideoId() != videoId) return
+        _nowPlayingScreenData.update { state ->
+            state.copy(lyricsData = when {
+                lyrics == null -> null
+                isTranslatedLyrics -> state.lyricsData?.copy(translatedLyrics = lyrics to lyricsProvider)
+                else -> NowPlayingScreenData.LyricsData(lyrics = lyrics, lyricsProvider = lyricsProvider)
+            })
         }
     }
 
-    private var lyricsFetchJob: Job? = null
+    private fun activeLyricsVideoId(): String? = _nowPlayingState.value?.mediaItem?.mediaId?.removePrefix("Video")
+
 
     fun setLyricsProvider(overrideProvider: String? = null) {
-        lyricsFetchJob?.cancel()
-        lyricsFetchJob = viewModelScope.launch {
+        lyricsCoordinator.cancel()
             val state = nowPlayingState.value
             val screenData = nowPlayingScreenData.value
             val videoId = state?.songEntity?.videoId
                 ?: state?.track?.videoId
                 ?: state?.mediaItem?.mediaId?.removePrefix("Video")
-                ?: return@launch
-            if (videoId.isBlank()) return@launch
+                ?: return
+            if (videoId.isBlank()) return
 
             val isVideo = state?.mediaItem?.isVideo() ?: false
             val title = state?.songEntity?.title
@@ -1369,135 +1270,7 @@ class SharedViewModel(
             val duration: Int = (timeline.value.total.toInt() / 1000).takeIf { it > 0 }
                 ?: (state?.track?.durationSeconds ?: state?.songEntity?.durationSeconds ?: 0)
 
-            fetchLyricsWithFallback(videoId, title, artist, isVideo, duration, overrideProvider)
-        }
-    }
-
-    private fun getLyricsFromFormat(
-        isVideo: Boolean,
-        song: SongEntity,
-        duration: Int,
-    ) {
-        val artist = song.artistName?.joinToString(", ") ?: ""
-        lyricsFetchJob?.cancel()
-        lyricsFetchJob = viewModelScope.launch {
-            fetchLyricsWithFallback(song.videoId, song.title, artist, isVideo, duration)
-        }
-    }
-
-    private suspend fun fetchLyricsWithFallback(
-        videoId: String,
-        title: String,
-        artist: String,
-        isVideo: Boolean,
-        duration: Int,
-        overrideProvider: String? = null,
-    ) {
-        log("Get Lyrics With Fallback for $videoId, title='$title', artist='$artist'", LogLevel.WARN)
-        val cleanArtist = artist.ifBlank {
-            mediaPlayerHandler.nowPlaying.first()?.metadata?.artist ?: ""
-        }.toString()
-        val cleanTitle = title.ifBlank {
-            mediaPlayerHandler.nowPlaying.first()?.metadata?.title ?: ""
-        }.toString()
-
-        val prefProvider = overrideProvider ?: dataStoreManager.lyricsProvider.first()
-        val autoFallback = dataStoreManager.lyricsAutoFallback.first()
-
-        val baseSequence = if (isVideo) {
-            listOf(
-                DataStoreManager.YOUTUBE,
-                DataStoreManager.BETTER_LYRICS,
-                DataStoreManager.LRCLIB,
-                DataStoreManager.SPOTIFY,
-            )
-        } else {
-            listOf(
-                DataStoreManager.BETTER_LYRICS,
-                DataStoreManager.LRCLIB,
-                DataStoreManager.YOUTUBE,
-                DataStoreManager.SPOTIFY,
-            )
-        }
-
-        val providersToTry = if (!autoFallback) {
-            listOf(prefProvider)
-        } else {
-            listOf(prefProvider) + baseSequence.filter { it != prefProvider }
-        }
-
-        Logger.d(tag, "Attempting lyrics for $videoId. Order: $providersToTry (autoFallback=$autoFallback)")
-
-        var foundLyrics: Lyrics? = null
-        var foundTranslated: Lyrics? = null
-        var successfulProvider: LyricsProvider = LyricsProvider.LRCLIB
-
-        for (providerKey in providersToTry) {
-            try {
-                when (providerKey) {
-                    DataStoreManager.BETTER_LYRICS -> {
-                        val res = lyricsCanvasRepository.getBetterLyrics(cleanArtist, cleanTitle, duration).firstOrNull()
-                        val data = res?.data
-                        if (res is Resource.Success && data != null && !data.lines.isNullOrEmpty()) {
-                            foundLyrics = data
-                            successfulProvider = LyricsProvider.BETTER_LYRICS
-                        }
-                    }
-                    DataStoreManager.LRCLIB -> {
-                        val res = lyricsCanvasRepository.getLrclibLyricsData(cleanArtist, cleanTitle, duration).firstOrNull()
-                        val data = res?.data
-                        if (res is Resource.Success && data != null && !data.lines.isNullOrEmpty()) {
-                            foundLyrics = data
-                            successfulProvider = LyricsProvider.LRCLIB
-                        }
-                    }
-                    DataStoreManager.YOUTUBE -> {
-                        val lang = dataStoreManager.youtubeSubtitleLanguage.first()
-                        val res = lyricsCanvasRepository.getYouTubeCaption(lang, videoId).firstOrNull()
-                        val data = res?.data
-                        if (res is Resource.Success && data != null && !data.first.lines.isNullOrEmpty()) {
-                            foundLyrics = data.first
-                            foundTranslated = data.second
-                            successfulProvider = LyricsProvider.YOUTUBE
-                        }
-                    }
-                    DataStoreManager.SPOTIFY -> {
-                        val query = "$cleanTitle $cleanArtist"
-                        val res = lyricsCanvasRepository.getSpotifyLyrics(dataStoreManager, query, duration).firstOrNull()
-                        val data = res?.data
-                        if (res is Resource.Success && data != null && !data.lines.isNullOrEmpty()) {
-                            foundLyrics = data
-                            successfulProvider = LyricsProvider.SPOTIFY
-                        }
-                    }
-                }
-
-                if (foundLyrics != null) {
-                    Logger.d(tag, "Successfully resolved lyrics for $videoId via $successfulProvider")
-                    break
-                }
-            } catch (e: Exception) {
-                Logger.w(tag, "Provider $providerKey failed for $videoId: ${e.message}")
-            }
-        }
-
-        if (foundLyrics != null) {
-            updateLyrics(videoId, duration, foundLyrics, false, successfulProvider)
-            insertLyrics(foundLyrics.toLyricsEntity(videoId))
-            if (foundTranslated != null) {
-                updateLyrics(videoId, duration, foundTranslated, true, successfulProvider)
-            } else {
-                getAITranslationLyrics(videoId, foundLyrics)
-            }
-        } else {
-            // Check offline cache as final fallback
-            val saved = lyricsCanvasRepository.getSavedLyrics(videoId).firstOrNull()
-            if (saved != null && !saved.lines.isNullOrEmpty()) {
-                val mapped = saved.toLyrics()
-                updateLyrics(videoId, duration, mapped, false, LyricsProvider.OFFLINE)
-                getAITranslationLyrics(videoId, mapped)
-            }
-        }
+            lyricsCoordinator.request(LyricsRequest(videoId, title, artist, isVideo, duration, overrideProvider))
     }
 
     private var _recreateActivity: MutableStateFlow<Boolean> = MutableStateFlow(false)
@@ -1620,7 +1393,7 @@ class SharedViewModel(
         _reloadDestination.value = null
     }
 
-    fun shouldCheckForUpdate(): Boolean = runBlocking { dataStoreManager.autoCheckForUpdates.first() == TRUE }
+    fun shouldCheckForUpdate(): Boolean = getKoin().get<com.sonique.domain.manager.PlaybackSettingsStore>().current?.autoCheckForUpdates == true
 
     fun runWorker() {
         Logger.w("Check Worker", "Worker")
@@ -1697,7 +1470,7 @@ class SharedViewModel(
         }
     }
 
-    fun shouldStopMusicService(): Boolean = runBlocking { dataStoreManager.killServiceOnExit.first() == TRUE }
+    fun shouldStopMusicService(): Boolean = getKoin().get<com.sonique.domain.manager.PlaybackSettingsStore>().current?.killServiceOnExit == true
 
     val isLoggedIn: StateFlow<Boolean> = dataStoreManager.cookie
         .map { it.isNotBlank() }
@@ -1707,7 +1480,7 @@ class SharedViewModel(
             initialValue = false
         )
 
-    fun isCombineFavoriteAndYTLiked(): Boolean = runBlocking { dataStoreManager.combineLocalAndYouTubeLiked.first() == TRUE }
+    fun isCombineFavoriteAndYTLiked(): Boolean = getKoin().get<com.sonique.domain.manager.PlaybackSettingsStore>().current?.combineLiked == true
 
     fun getLyricsOffsetMs(): Flow<Int> = dataStoreManager.lyricsOffsetMs
 
@@ -1722,65 +1495,6 @@ class SharedViewModel(
     fun setRomanizationLanguages(languages: Set<com.sonique.domain.data.model.lyrics.RomanizationLanguage>) {
         viewModelScope.launch {
             dataStoreManager.setRomanizationLanguages(languages.map { it.name }.sorted().joinToString(","))
-        }
-    }
-
-    private fun getAITranslationLyrics(
-        videoId: String,
-        lyrics: Lyrics,
-    ) {
-        viewModelScope.launch {
-            if (dataStoreManager.useAITranslation.first() == TRUE &&
-                dataStoreManager.aiApiKey.first().isNotBlank()
-            ) {
-                val targetLang = dataStoreManager.translationLanguage.first()
-                val savedTranslated =
-                    lyricsCanvasRepository
-                        .getSavedTranslatedLyrics(videoId, targetLang)
-                        .firstOrNull()
-
-                if (savedTranslated != null) {
-                    updateLyrics(
-                        videoId,
-                        0,
-                        savedTranslated.toLyrics(),
-                        true,
-                        LyricsProvider.AI,
-                    )
-                } else {
-                    val lyricsForAi =
-                        if (lyrics.syncType == "RICH_SYNCED") {
-                            lyrics.toSyncedLyrics()
-                        } else {
-                            lyrics
-                        }
-
-                    lyricsCanvasRepository
-                        .getAITranslationLyrics(lyricsForAi, targetLang)
-                        .cancellable()
-                        .collectLatest { res ->
-                            val data = res.data
-                            if (res is Resource.Success && data != null) {
-                                lyricsCanvasRepository.insertTranslatedLyrics(
-                                    TranslatedLyricsEntity(
-                                        videoId = videoId,
-                                        language = targetLang,
-                                        error = false,
-                                        lines = data.lines,
-                                        syncType = data.syncType,
-                                    ),
-                                )
-                                updateLyrics(
-                                    videoId,
-                                    0,
-                                    data,
-                                    true,
-                                    LyricsProvider.AI,
-                                )
-                            }
-                        }
-                }
-            }
         }
     }
 

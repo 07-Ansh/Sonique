@@ -6,10 +6,14 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.DrawableRes
 import androidx.core.net.toUri
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT
+import androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+import androidx.media3.common.Player.COMMAND_SEEK_TO_PREVIOUS
+import androidx.media3.common.Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
@@ -20,11 +24,18 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import com.sonique.common.Config
 import com.sonique.common.MEDIA_CUSTOM_COMMAND
 import com.sonique.domain.data.entities.SongEntity
 import com.sonique.domain.data.model.browse.album.Track
 import com.sonique.domain.data.model.home.HomeItem
+import com.sonique.domain.manager.DataStoreManager
 import com.sonique.domain.mediaservice.handler.MediaPlayerHandler
+import com.sonique.domain.mediaservice.handler.PlayerEvent
+import com.sonique.domain.mediaservice.handler.PlaylistType
+import com.sonique.domain.mediaservice.handler.QueueData
+import com.sonique.domain.mediaservice.handler.ToastType
 import com.sonique.domain.repository.HomeRepository
 import com.sonique.domain.repository.LocalPlaylistRepository
 import com.sonique.domain.repository.PlaylistRepository
@@ -33,6 +44,7 @@ import com.sonique.domain.repository.SongRepository
 import com.sonique.domain.repository.StreamRepository
 import com.sonique.domain.utils.Resource
 import com.sonique.domain.utils.connectArtists
+import com.sonique.domain.utils.toArrayListTrack
 import com.sonique.domain.utils.toListName
 import com.sonique.domain.utils.toListTrack
 import com.sonique.domain.utils.toPlaylistEntity
@@ -43,11 +55,14 @@ import com.sonique.media3.R
 import com.sonique.media3.extension.toMediaItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "AndroidAuto"
 
@@ -62,6 +77,7 @@ internal class SimpleMediaSessionCallback(
     private val playlistRepository: PlaylistRepository,
     private val homeRepository: HomeRepository,
     private val streamRepository: StreamRepository,
+    private val dataStoreManager: DataStoreManager,
 ) : MediaLibrarySession.Callback {
     var toggleLike: () -> Unit = {
         mediaPlayerHandler.toggleLike()
@@ -69,7 +85,15 @@ internal class SimpleMediaSessionCallback(
     var toggleRadio: () -> Unit = {
         mediaPlayerHandler.toggleRadio()
     }
-    private val searchTempList = mutableListOf<Track>()
+    @Volatile
+    private var lastSearch: Pair<String, List<Track>> = "" to emptyList()
+    private val searchCalls = AtomicInteger()
+    @Volatile
+    private var newestQuery = ""
+    @Volatile
+    private var lastSearchAt = 0L
+    @Volatile
+    private var searchingQuery: String? = null
     private val listHomeItem = mutableListOf<HomeItem>()
 
     override fun onConnect(
@@ -135,6 +159,69 @@ internal class SimpleMediaSessionCallback(
         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
     }
 
+    override fun onPlayerCommandRequest(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        playerCommand: Int,
+    ): Int {
+        Logger.w(TAG, "Player Command $playerCommand")
+        val event =
+            when (playerCommand) {
+                COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> PlayerEvent.Next
+                COMMAND_SEEK_TO_PREVIOUS -> PlayerEvent.Previous
+                COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> PlayerEvent.SkipToPrevious
+                else -> null
+            }
+        if (event != null) {
+            scope.launch { mediaPlayerHandler.onPlayerEvent(event) }
+            return SessionResult.RESULT_INFO_SKIPPED
+        }
+        return super.onPlayerCommandRequest(session, controller, playerCommand)
+    }
+
+    /**
+     * Handles headset / Bluetooth / routine play requests when the service starts with an empty
+     * player, preventing background foreground-service deadline ANRs while delegating queue restoration
+     * to [MediaPlayerHandler].
+     */
+    override fun onPlaybackResumption(
+        mediaSession: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        isForPlayback: Boolean,
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        Logger.w(TAG, "onPlaybackResumption: ${controller.packageName}, isForPlayback=$isForPlayback")
+        if (isForPlayback) resumeSavedQueue()
+        return Futures.immediateFuture(
+            MediaSession.MediaItemsWithStartPosition(emptyList(), C.INDEX_UNSET, C.TIME_UNSET),
+        )
+    }
+
+    private fun resumeSavedQueue() {
+        scope.launch {
+            if (mediaPlayerHandler.restoreQueueAndPlay()) return@launch
+            val recent =
+                songRepository
+                    .getRecentSong(1, 0)
+                    .firstOrNull()
+                    ?.toTrack()
+            if (recent == null) {
+                Logger.w(TAG, "onPlaybackResumption: nothing to resume")
+                return@launch
+            }
+            mediaPlayerHandler.setQueueData(
+                QueueData.Data(
+                    listTracks = arrayListOf(recent),
+                    firstPlayedTrack = recent,
+                    playlistId = "RDAMVM${recent.videoId}",
+                    playlistName = "\"${recent.title}\" Radio",
+                    playlistType = PlaylistType.RADIO,
+                    continuation = null,
+                ),
+            )
+            mediaPlayerHandler.loadMediaItem(recent, Config.SONG_CLICK, 0)
+        }
+    }
+
     override fun onGetLibraryRoot(
         session: MediaLibrarySession,
         browser: MediaSession.ControllerInfo,
@@ -162,27 +249,42 @@ internal class SimpleMediaSessionCallback(
         browser: MediaSession.ControllerInfo,
         query: String,
         params: MediaLibraryService.LibraryParams?,
-    ): ListenableFuture<LibraryResult<Void>> =
-        scope.future(Dispatchers.IO) {
-            val searchResult =
-                searchRepository.getSearchDataSong(query).lastOrNull()?.let { resource ->
-                    when (resource) {
-                        is Resource.Success -> {
-                            resource.data?.let {
-                                searchTempList.clear()
-                                searchTempList.addAll(it.toListTrack())
-                            }
-                            resource.data
-                        }
-
-                        else -> emptyList()
-                    }
+    ): ListenableFuture<LibraryResult<Void>> {
+        newestQuery = query
+        val call = searchCalls.incrementAndGet()
+        return scope.future(Dispatchers.IO) {
+            delay(SEARCH_DEBOUNCE_MS)
+            if (call != searchCalls.get()) {
+                if (query != newestQuery) session.notifySearchResultChanged(browser, query, 0, params)
+                return@future LibraryResult.ofVoid()
+            }
+            if (searchingQuery == query) return@future LibraryResult.ofVoid()
+            val (previousQuery, previousTracks) = lastSearch
+            if (previousQuery == query && System.currentTimeMillis() - lastSearchAt < SEARCH_REUSE_MS) {
+                session.notifySearchResultChanged(browser, query, previousTracks.size, params)
+                return@future LibraryResult.ofVoid()
+            }
+            searchingQuery = query
+            try {
+                val resource = searchRepository.getSearchDataSong(query).lastOrNull()
+                if (call != searchCalls.get() && query != newestQuery) {
+                    session.notifySearchResultChanged(browser, query, 0, params)
+                    return@future LibraryResult.ofVoid()
                 }
-            if (searchResult != null) {
-                session.notifySearchResultChanged(browser, query, searchResult.size, params)
+                if (resource !is Resource.Success) {
+                    session.notifySearchResultChanged(browser, query, 0, params)
+                    return@future LibraryResult.ofVoid()
+                }
+                val tracks = resource.data?.toListTrack().orEmpty()
+                lastSearch = query to tracks
+                lastSearchAt = System.currentTimeMillis()
+                session.notifySearchResultChanged(browser, query, tracks.size, params)
+            } finally {
+                if (searchingQuery == query) searchingQuery = null
             }
             LibraryResult.ofVoid()
         }
+    }
 
     @UnstableApi
     override fun onGetSearchResult(
@@ -194,10 +296,9 @@ internal class SimpleMediaSessionCallback(
         params: MediaLibraryService.LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
         scope.future(Dispatchers.IO) {
+            val (lastQuery, tracks) = lastSearch
             LibraryResult.ofItemList(
-                searchTempList.map {
-                    it.toMediaItemWithoutPath()
-                },
+                if (lastQuery == query) tracks.map { it.toMediaItemWithoutPath() } else emptyList(),
                 params,
             )
         }
@@ -433,138 +534,160 @@ internal class SimpleMediaSessionCallback(
         mediaItems: MutableList<MediaItem>,
         startIndex: Int,
         startPositionMs: Long,
-    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
-        scope.future {
-             
-            val defaultResult =
-                MediaSession.MediaItemsWithStartPosition(emptyList(), startIndex, startPositionMs)
-            val path =
-                mediaItems.firstOrNull()?.mediaId?.split("/")
-                    ?: return@future defaultResult
-            when (path.firstOrNull()) {
-                SONG -> {
-                    val songId = path.getOrNull(1) ?: return@future defaultResult
-                    val allSongs = songRepository.getAllSongs(1000).lastOrNull()?.sortedBy { it.inLibrary } ?: emptyList()
-                    if (allSongs.find { it.videoId == songId } == null) {
-                        val song =
-                            searchTempList.find { it.videoId == songId }
-                                ?: streamRepository.getFullMetadata(songId).lastOrNull()?.data
-                                ?: return@future defaultResult
-                        songRepository.insertSong(song.toSongEntity()).lastOrNull()
-                        val cloneList = allSongs.toMutableList()
-                        cloneList.add(0, song.toSongEntity())
-                        MediaSession.MediaItemsWithStartPosition(
-                            cloneList.map { it.toMediaItem() },
-                            cloneList.indexOfFirst { it.videoId == songId }.takeIf { it != -1 } ?: 0,
-                            startPositionMs,
-                        )
-                    } else {
-                        MediaSession.MediaItemsWithStartPosition(
-                            allSongs.map { it.toMediaItem() },
-                            allSongs.indexOfFirst { it.videoId == songId }.takeIf { it != -1 } ?: 0,
-                            startPositionMs,
-                        )
-                    }
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        mediaPlayerHandler.cancelPendingRestoration()
+        val mediaId = mediaItems.firstOrNull()?.mediaId
+        return Futures.transformAsync(
+            scope.future {
+                if (playFromCar(mediaId)) {
+                    MediaSession.MediaItemsWithStartPosition(emptyList(), startIndex, startPositionMs)
+                } else {
+                    null
                 }
-
-                RECENTS -> {
-                    val songId = path.getOrNull(1) ?: return@future defaultResult
-                    val recentSongs =
-                        songRepository
-                            .getRecentSong(limit = 50, offset = 0)
-                    MediaSession.MediaItemsWithStartPosition(
-                        recentSongs.map { it.toMediaItem() },
-                        recentSongs.indexOfFirst { it.videoId == songId }.takeIf { it != -1 } ?: 0,
-                        startPositionMs,
-                    )
+            },
+            { result ->
+                result?.let { Futures.immediateFuture(it) } ?: run {
+                    Logger.w(TAG, "onSetMediaItems: nothing to play for $mediaId")
+                    Futures.immediateFailedFuture(IllegalStateException("Nothing to play for $mediaId"))
                 }
+            },
+            MoreExecutors.directExecutor(),
+        )
+    }
 
-                PLAYLIST -> {
-                    val songId = path.getOrNull(2) ?: return@future defaultResult
-                    val playlistId = path.getOrNull(1) ?: return@future defaultResult
-                    Logger.d("SimpleMediaSessionCallback", "onSetMediaItems playlistId: $playlistId")
-                    val songs =
-                        localPlaylistRepository
-                            .getLocalPlaylist(playlistId.toLong())
-                            .lastOrNull()
-                            ?.data
-                            ?.tracks
-                            ?.let {
-                                songRepository.getSongsByListVideoId(it)
-                            }?.lastOrNull()
-                    Logger.w("SimpleMediaSessionCallback", "onSetMediaItems songs: $songs")
-                    if (songs.isNullOrEmpty()) {
-                        defaultResult
-                    } else {
-                        MediaSession.MediaItemsWithStartPosition(
-                            songs.map { it.toMediaItem() },
-                            songs.indexOfFirst { it.videoId == songId }.takeIf { it != -1 } ?: 0,
-                            startPositionMs,
-                        )
-                    }
-                }
-
-                HOME -> {
-                    val type = path.getOrNull(2) ?: return@future defaultResult
-                    val content = listHomeItem.find { it.title == path.getOrNull(1) }?.contents
-                    if (type == SONG) {
-                        val songId = path.getOrNull(3) ?: return@future defaultResult
-                        val songs =
-                            content?.filter { it?.videoId != null }?.mapNotNull {
-                                it?.toTrack()
-                            }
-                        if (songs.isNullOrEmpty()) {
-                            defaultResult
-                        } else {
-                            songs.forEach {
-                                songRepository.insertSong(it.toSongEntity()).first()
-                            }
-                            MediaSession.MediaItemsWithStartPosition(
-                                songs.map { it.toMediaItem() },
-                                songs.indexOfFirst { it.videoId == songId }.takeIf { it != -1 } ?: 0,
-                                startPositionMs,
-                            )
-                        }
-                    } else if (type == PLAYLIST) {
-                        val songId = path.getOrNull(4) ?: return@future defaultResult
-                        val playlistId = path.getOrNull(3) ?: return@future defaultResult
-                        Logger.d(TAG, "onSetMediaItems playlistId: $playlistId")
-                        val playlistEntity = playlistRepository.getPlaylist(playlistId).first()
-                        Logger.w(TAG, "onSetMediaItems playlistEntity: $playlistEntity")
-                        val tracks = playlistEntity?.tracks
-                        if (tracks.isNullOrEmpty()) {
-                            defaultResult
-                        } else if (tracks.isNotEmpty()) {
-                            tracks
-                                .let {
-                                    songRepository
-                                        .getSongsByListVideoId(tracks)
-                                        .first()
-                                        .sortedBy {
-                                            tracks.indexOf(it.videoId)
-                                        }.also {
-                                            Logger.w(TAG, "onSetMediaItems list songs: $it")
-                                        }.map { it.toMediaItem() }
-                                }.let { mediaItemList ->
-                                    MediaSession.MediaItemsWithStartPosition(
-                                        mediaItemList,
-                                        mediaItemList
-                                            .indexOfFirst { it.mediaId == songId }
-                                            .takeIf { it != -1 } ?: 0,
-                                        startPositionMs,
-                                    )
-                                }
-                        } else {
-                            defaultResult
-                        }
-                    } else {
-                        return@future defaultResult
-                    }
-                }
-
-                else -> defaultResult
+    private suspend fun playFromCar(mediaId: String?): Boolean {
+        val path = mediaId?.split("/") ?: return false
+        return when (path.firstOrNull()) {
+            SONG -> {
+                val songId = path.getOrNull(1) ?: return false
+                playRadio(resolveTrack(songId) ?: return false)
             }
+
+            RECENTS -> {
+                val songId = path.getOrNull(1) ?: return false
+                val recentSongs = songRepository.getRecentSong(limit = 50, offset = 0)
+                playList(recentSongs, songId, null, "Recents")
+            }
+
+            PLAYLIST -> {
+                val playlistId = path.getOrNull(1) ?: return false
+                val songId = path.getOrNull(2) ?: return false
+                val playlist = localPlaylistRepository.getLocalPlaylist(playlistId.toLong()).lastOrNull()?.data ?: return false
+                val tracks = playlist.tracks
+                if (tracks.isNullOrEmpty()) return false
+                val songs =
+                    songRepository
+                        .getSongsByListVideoId(tracks)
+                        .lastOrNull()
+                        ?.sortedBy { tracks.indexOf(it.videoId) }
+                        ?: return false
+                playList(songs, songId, playlistId, "${context.getString(R.string.playlists)} \"${playlist.title}\"")
+            }
+
+            HOME -> {
+                val type = path.getOrNull(2) ?: return false
+                val content = listHomeItem.find { it.title == path.getOrNull(1) }?.contents
+                when (type) {
+                    SONG -> {
+                        val songId = path.getOrNull(3) ?: return false
+                        val songs =
+                            content
+                                ?.filter { it?.videoId != null }
+                                ?.mapNotNull { item -> item?.let { it.toTrack().copy(isExplicit = it.isExplicit == true) } }
+                                .orEmpty()
+                        val firstQueue = songs.firstOrNull { it.videoId == songId }
+                            ?: return playRadio(resolveTrack(songId) ?: return false)
+                        if (!allowed(firstQueue)) return false
+                        songs.forEach {
+                            songRepository.insertSong(it.toSongEntity()).first()
+                        }
+                        mediaPlayerHandler.setQueueData(
+                            QueueData.Data(
+                                listTracks = ArrayList(songs),
+                                firstPlayedTrack = firstQueue,
+                                playlistId = "RDAMVM$songId",
+                                playlistName = "\"${firstQueue.title}\" Radio",
+                                playlistType = PlaylistType.RADIO,
+                                continuation = null,
+                            ),
+                        )
+                        mediaPlayerHandler.loadMediaItem(firstQueue, Config.SONG_CLICK, 0)
+                        true
+                    }
+
+                    PLAYLIST -> {
+                        val songId = path.getOrNull(4) ?: return false
+                        val playlistId = path.getOrNull(3) ?: return false
+                        val playlistEntity = playlistRepository.getPlaylist(playlistId).first()
+                        val tracks = playlistEntity?.tracks
+                        if (tracks.isNullOrEmpty()) return false
+                        val songs =
+                            songRepository
+                                .getSongsByListVideoId(tracks)
+                                .first()
+                                .sortedBy { tracks.indexOf(it.videoId) }
+                        playList(songs, songId, playlistId, "${context.getString(R.string.playlists)} \"${playlistEntity.title}\"")
+                    }
+
+                    else -> false
+                }
+            }
+
+            else -> false
         }
+    }
+
+    private suspend fun resolveTrack(songId: String): Track? =
+        songRepository.getSongById(songId).first()?.toTrack()
+            ?: lastSearch.second.firstOrNull { it.videoId == songId }
+            ?: streamRepository.getFullMetadata(songId).lastOrNull()?.data
+
+    private suspend fun allowed(track: Track): Boolean {
+        if (!track.isExplicit || dataStoreManager.explicitContentEnabled.first() != DataStoreManager.Values.FALSE) {
+            return true
+        }
+        mediaPlayerHandler.showToast(ToastType.ExplicitContent)
+        return false
+    }
+
+    private suspend fun playRadio(track: Track): Boolean {
+        if (!allowed(track)) return false
+        mediaPlayerHandler.setQueueData(
+            QueueData.Data(
+                listTracks = arrayListOf(track),
+                firstPlayedTrack = track,
+                playlistId = "RDAMVM${track.videoId}",
+                playlistName = "\"${track.title}\" Radio",
+                playlistType = PlaylistType.RADIO,
+                continuation = null,
+            ),
+        )
+        mediaPlayerHandler.loadMediaItem(track, Config.SONG_CLICK, 0)
+        return true
+    }
+
+    private suspend fun playList(
+        songs: List<SongEntity>,
+        songId: String,
+        playlistId: String?,
+        playlistName: String,
+    ): Boolean {
+        val index = songs.indexOfFirst { it.videoId == songId }
+        val clickedSong = songs.getOrNull(index)?.toTrack() ?: return false
+        if (!allowed(clickedSong)) return false
+        mediaPlayerHandler.setQueueData(
+            QueueData.Data(
+                listTracks = songs.toArrayListTrack(),
+                firstPlayedTrack = clickedSong,
+                playlistId = playlistId,
+                playlistName = playlistName,
+                playlistType = PlaylistType.LOCAL_PLAYLIST,
+                continuation = null,
+            ),
+        )
+        mediaPlayerHandler.loadMediaItem(clickedSong, Config.PLAYLIST_CLICK, index)
+        return true
+    }
 
     private fun drawableUri(
         @DrawableRes id: Int,
@@ -643,6 +766,8 @@ internal class SimpleMediaSessionCallback(
         const val HOME = "home"
         const val ONLINE_PLAYLIST = "online_playlist"
         const val PLAYLIST = "playlist"
+        const val SEARCH_DEBOUNCE_MS = 800L
+        const val SEARCH_REUSE_MS = 10_000L
         const val MEDIA_SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
     }
 }

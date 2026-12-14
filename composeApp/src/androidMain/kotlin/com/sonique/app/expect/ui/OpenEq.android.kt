@@ -38,7 +38,7 @@ actual fun openEqResult(audioSessionId: Int): OpenEqLauncher {
                 try {
                     resultLauncher.launch(eqIntent)
                 } catch (e: Exception) {
-                    Logger.e("EQ", "Failed to launch equalizer: ${e.message}")
+                    Logger.e("EQ", "Failed to launch equalizer: ${e::class.simpleName}")
                     showToast(runBlocking { getString(Res.string.no_equalizer) }, ToastGravity.Bottom)
                 }
             }

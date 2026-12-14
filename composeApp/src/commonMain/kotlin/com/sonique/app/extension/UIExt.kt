@@ -47,7 +47,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
@@ -415,20 +414,6 @@ fun Palette?.getColorFromPalette(): Color {
     }
 }
 
-fun Palette?.getSecondaryColorFromPalette(): Color {
-    val p = this ?: return md_theme_dark_background
-    val defaultColor = 0x000000
-    // Only use the darkest swatches — prefer DarkMuted as a complement to DarkVibrant
-    val secondaryColor = p.getDarkMutedColor(defaultColor)
-        .takeIf { it != defaultColor }
-        ?: p.getDarkVibrantColor(defaultColor)
-    return if (secondaryColor == defaultColor) {
-        md_theme_dark_background
-    } else {
-        Color(secondaryColor).darkenForAmbience()
-    }
-}
-
 /**
  * Converts a Compose Color to HSL representation:
  * [0] = Hue in degrees [0f, 360f)
@@ -722,19 +707,6 @@ fun Palette?.extractPlayerPaletteTheme(): PlayerPaletteTheme {
         headerTextColor = headerText,
     )
 }
-
-fun Modifier.isElementVisible(onVisibilityChanged: (Boolean) -> Unit) =
-    composed {
-        val isVisible by remember { derivedStateOf { mutableStateOf(false) } }
-        LaunchedEffect(isVisible.value) { onVisibilityChanged.invoke(isVisible.value) }
-        this.onGloballyPositioned { layoutCoordinates ->
-            isVisible.value = layoutCoordinates.parentLayoutCoordinates?.let {
-                val parentBounds = it.boundsInWindow()
-                val childBounds = layoutCoordinates.boundsInWindow()
-                parentBounds.overlaps(childBounds)
-            } == true
-        }
-    }
 
 fun Color.rgbFactor(factor: Float): Color {
     val r = min(red * factor, 255f)

@@ -19,6 +19,8 @@ import coil3.compose.LocalPlatformContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sonique.app.Platform
+import com.sonique.app.getPlatform
 import com.sonique.app.extension.bytesToMB
 import com.sonique.app.ui.component.Material3SettingsGroup
 import com.sonique.app.ui.component.Material3SettingsItem
@@ -51,6 +53,8 @@ internal fun StorageSettingsContent(viewModel: SettingsViewModel) {
     val canvasCache by viewModel.canvasCacheSize.collectAsStateWithLifecycle()
     val limitPlayerCache by viewModel.playerCacheLimit.collectAsStateWithLifecycle()
     val fraction by viewModel.fraction.collectAsStateWithLifecycle()
+    val smartDownloadsEnabled by viewModel.smartDownloadsEnabled.collectAsStateWithLifecycle()
+    val smartDownloadsCount by viewModel.smartDownloadsCount.collectAsStateWithLifecycle()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -151,6 +155,53 @@ internal fun StorageSettingsContent(viewModel: SettingsViewModel) {
                     )
                 )
             )
+        }
+
+        if (getPlatform() == Platform.Android) {
+            item {
+                Material3SettingsGroup(
+                    title = stringResource(Res.string.smart_downloads),
+                    items = buildList {
+                        add(
+                            Material3SettingsItem(
+                                title = { Text(stringResource(Res.string.smart_downloads)) },
+                                description = { Text(stringResource(Res.string.smart_downloads_description)) },
+                                isSwitch = true,
+                                checked = smartDownloadsEnabled,
+                                onCheckedChange = { viewModel.setSmartDownloadsEnabled(it) }
+                            )
+                        )
+                        if (smartDownloadsEnabled) {
+                            add(
+                                Material3SettingsItem(
+                                    title = { Text(stringResource(Res.string.smart_downloads_size)) },
+                                    description = { Text(stringResource(Res.string.smart_downloads_size_value, smartDownloadsCount)) },
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            viewModel.setAlertData(
+                                                SettingAlertState(
+                                                    title = getString(Res.string.smart_downloads_size),
+                                                    selectOne = SettingAlertState.SelectData(
+                                                        listSelect = listOf(25, 50, 100).map { count ->
+                                                            (count == smartDownloadsCount) to count.toString()
+                                                        }
+                                                    ),
+                                                    confirm = getString(Res.string.change) to { state ->
+                                                        state.selectOne?.getSelected()?.toIntOrNull()?.let {
+                                                            viewModel.setSmartDownloadsCount(it)
+                                                        }
+                                                    },
+                                                    dismiss = getString(Res.string.cancel)
+                                                )
+                                            )
+                                        }
+                                    }
+                                )
+                            )
+                        }
+                    }
+                )
+            }
         }
 
         item {

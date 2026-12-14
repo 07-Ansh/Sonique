@@ -159,7 +159,7 @@ internal class PodcastRepositoryImpl(
                                             ?.nextContinuationData
                                             ?.continuation
                                 }.onFailure {
-                                    it.printStackTrace()
+                                    com.sonique.logger.Logger.e("PodcastRepositoryImpl", "Operation failed", it)
                                     continueParam = null
                                 }
                         }
@@ -180,7 +180,7 @@ internal class PodcastRepositoryImpl(
                             emit(Resource.Error<PodcastBrowse>("Error"))
                         }
                     }.onFailure { error ->
-                        Logger.w("Podcast", "Error: ${error.message}")
+                        Logger.w("Podcast", "Error: ${error::class.simpleName}")
                         emit(Resource.Error<PodcastBrowse>(error.message.toString()))
                     }
             }

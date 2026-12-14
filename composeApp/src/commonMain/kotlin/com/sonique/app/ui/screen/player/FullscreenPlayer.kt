@@ -659,14 +659,16 @@ fun FullscreenPlayer(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = formatDuration((timelineState.total * (sliderValue / 100f)).roundToLong()),
+                                        text = formatDuration((timelineState.total.coerceAtLeast(0L) * (sliderValue / 100f)).roundToLong()),
                                         style = typo().labelSmall,
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = " / ${formatDuration(timelineState.total)}",
-                                        style = typo().bodySmall,
-                                    )
+                                    if (timelineState.total > 0L) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = " / ${formatDuration(timelineState.total)}",
+                                            style = typo().bodySmall,
+                                        )
+                                    }
                                 }
                                 Row(
                                     Modifier

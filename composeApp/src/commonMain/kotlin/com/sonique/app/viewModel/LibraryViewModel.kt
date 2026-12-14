@@ -44,6 +44,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDateTime
 import sonique.composeapp.generated.resources.Res
 import sonique.composeapp.generated.resources.added_local_playlist
+import sonique.composeapp.generated.resources.cached_songs
 import sonique.composeapp.generated.resources.youtube_liked_music
 import sonique.composeapp.generated.resources.liked_songs
 import sonique.composeapp.generated.resources.downloaded_songs
@@ -227,6 +228,7 @@ class LibraryViewModel(
         }
 
         viewModelScope.launch {
+            val cachedSongsTitle = getString(Res.string.cached_songs)
             val downloadedSongsTitle = getString(Res.string.downloaded_songs)
             // Chain two binary .combine() calls to keep explicit types
             localPlaylistRepository.getAllLocalPlaylists()
@@ -237,6 +239,13 @@ class LibraryViewModel(
                     // getAllDownloadedPlaylist() returns List<PlaylistType>; cast to PlaylistEntity
                     val downloadedPlaylists = rawDownloaded.filterIsInstance<PlaylistEntity>()
                     val result = mutableListOf<LocalPlaylistEntity>()
+                    result.add(
+                        LocalPlaylistEntity(
+                            id = -998L,
+                            title = cachedSongsTitle,
+                            thumbnail = "sonique://cached_songs_thumbnail",
+                        )
+                    )
                     result.add(
                         LocalPlaylistEntity(
                             id = -999L,

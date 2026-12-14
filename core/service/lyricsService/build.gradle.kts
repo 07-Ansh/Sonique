@@ -12,6 +12,7 @@ kotlin {
         namespace = "com.sonique.lyrics"
         compileSdk = 36
         minSdk = 26
+        withHostTestBuilder {}.configure {}
     }
 
     sourceSets {

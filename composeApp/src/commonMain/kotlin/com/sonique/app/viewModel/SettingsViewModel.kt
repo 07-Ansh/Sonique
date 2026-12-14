@@ -11,6 +11,8 @@ import com.sonique.common.SELECTED_LANGUAGE
 import com.sonique.common.VIDEO_QUALITY
 import com.sonique.domain.data.entities.DownloadState
 import com.sonique.domain.data.entities.GoogleAccountEntity
+import com.sonique.domain.data.player.EightDDirection
+import com.sonique.domain.data.player.EightDEffect
 import com.sonique.domain.data.player.ReverbPreset
 import com.sonique.domain.extension.toNetScapeString
 import com.sonique.domain.manager.DataStoreManager
@@ -102,8 +104,6 @@ class SettingsViewModel(
     val savedPlaybackState: StateFlow<String?> = _savedPlaybackState
     private var _saveRecentSongAndQueue: MutableStateFlow<String?> = MutableStateFlow(null)
     val saveRecentSongAndQueue: StateFlow<String?> = _saveRecentSongAndQueue
-    private var _playerScreenStyle: MutableStateFlow<String?> = MutableStateFlow("modern")
-    val playerScreenStyle: StateFlow<String?> = _playerScreenStyle
 
     private var _sponsorBlockEnabled: MutableStateFlow<String?> = MutableStateFlow(null)
     val sponsorBlockEnabled: StateFlow<String?> = _sponsorBlockEnabled
@@ -217,6 +217,12 @@ class SettingsViewModel(
     private var _ambienceMode: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val ambienceMode: StateFlow<Boolean> = _ambienceMode
 
+    private val _smartDownloadsEnabled = MutableStateFlow<Boolean>(false)
+    val smartDownloadsEnabled: StateFlow<Boolean> = _smartDownloadsEnabled
+
+    private val _smartDownloadsCount = MutableStateFlow<Int>(25)
+    val smartDownloadsCount: StateFlow<Int> = _smartDownloadsCount
+
     private var _enableLiquidGlass: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val enableLiquidGlass: StateFlow<Boolean> = _enableLiquidGlass
 
@@ -270,6 +276,7 @@ class SettingsViewModel(
 
     init {
         getYoutubeSubtitleLanguage()
+        getPreferredAudioLanguage()
 
         viewModelScope.launch {
             songRepository.getLikedSongs().collect { songs ->
@@ -295,6 +302,7 @@ class SettingsViewModel(
         getSpotifyLyrics()
         getSpotifyCanvas()
         getAmbienceMode()
+        getSmartDownloads()
 
     }
 
@@ -308,6 +316,7 @@ class SettingsViewModel(
         getDownloadedCacheSize()
         getPlayerCacheLimit()
         getDownloadQuality()
+        getSmartDownloads()
 
         getSendBackToGoogle()
         getNormalizeVolume()
@@ -326,7 +335,6 @@ class SettingsViewModel(
         getLiquidGlassGlassiness()
         getContinueListeningLayout()
         getEnablePageTransitions()
-        getPlayerScreenStyle()
 
         getSaveRecentSongAndQueue()
         getSavedPlaybackState()
@@ -386,6 +394,34 @@ class SettingsViewModel(
                 }
             }
             getDownloadQuality()
+        }
+    }
+
+    private fun getSmartDownloads() {
+        viewModelScope.launch {
+            dataStoreManager.smartDownloadsEnabled.collect { enabled ->
+                _smartDownloadsEnabled.value = enabled == DataStoreManager.TRUE
+            }
+        }
+        viewModelScope.launch {
+            dataStoreManager.smartDownloadsCount.collect { count ->
+                _smartDownloadsCount.value = count
+            }
+        }
+    }
+
+    fun setSmartDownloadsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            dataStoreManager.setSmartDownloadsEnabled(if (enabled) DataStoreManager.TRUE else DataStoreManager.FALSE)
+            if (!enabled) {
+                songRepository.clearSmartDownloads()
+            }
+        }
+    }
+
+    fun setSmartDownloadsCount(count: Int) {
+        viewModelScope.launch {
+            dataStoreManager.setSmartDownloadsCount(count)
         }
     }
 
@@ -574,21 +610,6 @@ class SettingsViewModel(
         }
     }
 
-    fun getPlayerScreenStyle() {
-        viewModelScope.launch {
-            dataStoreManager.playerScreenStyle.collect { style ->
-                _playerScreenStyle.emit(style)
-            }
-        }
-    }
-
-    fun setPlayerScreenStyle(style: String) {
-        viewModelScope.launch {
-            dataStoreManager.setPlayerScreenStyle(style)
-            getPlayerScreenStyle()
-        }
-    }
-
     fun getLocation() {
         viewModelScope.launch {
             dataStoreManager.location.collect { location ->
@@ -647,9 +668,7 @@ class SettingsViewModel(
     fun setSponsorBlockCategories(list: ArrayList<String>) {
         log("setSponsorBlockCategories: $list", LogLevel.WARN)
         viewModelScope.launch {
-            runBlocking(Dispatchers.IO) {
-                dataStoreManager.setSponsorBlockCategories(list)
-            }
+            dataStoreManager.setSponsorBlockCategories(list)
             getSponsorBlockCategories()
         }
     }
@@ -749,7 +768,7 @@ class SettingsViewModel(
                 }
             }.onFailure {
                 withContext(Dispatchers.Main) {
-                    it.printStackTrace()
+                    com.sonique.logger.Logger.e("SettingsViewModel", "Operation failed", it)
                     _backupState.value = BackupRestoreState.Error(it.message ?: "Unknown error")
                     makeToast(getString(Res.string.backup_create_failed))
                     delay(3000) // Keep error state for 3 seconds
@@ -776,7 +795,7 @@ class SettingsViewModel(
                     }
                 }.onFailure {
                     withContext(Dispatchers.Main) {
-                        it.printStackTrace()
+                        com.sonique.logger.Logger.e("SettingsViewModel", "Operation failed", it)
                         _restoreState.value = BackupRestoreState.Error(it.message ?: "Unknown error")
                         makeToast(getString(Res.string.restore_failed))
                         delay(3000) // Keep error state for 3 seconds
@@ -988,7 +1007,7 @@ class SettingsViewModel(
                             .getCookiesFromInternalDatabase(Config.YOUTUBE_MUSIC_MAIN_URL, getPackageName())
                             .toNetScapeString()
                     commonRepository.writeTextToFile(cookieItem, (getFileDir() + "/cookie.txt")).let {
-                        Logger.d("getAllGoogleAccount", "addAccount: write cookie file: $it")
+
                     }
                     accountInfoList.forEachIndexed { index, account ->
                         accountRepository
@@ -1023,8 +1042,8 @@ class SettingsViewModel(
                 false
             }
         } catch (e: Exception) {
-            e.printStackTrace()
-            Logger.e("getAllGoogleAccount", "addAccount: ${e.message}")
+            com.sonique.logger.Logger.e("SettingsViewModel", "Operation failed", e)
+            Logger.e("getAllGoogleAccount", "addAccount: ${e::class.simpleName}")
             dataStoreManager.setCookie(currentCookie, currentPageId)
             dataStoreManager.setLoggedIn(currentLoggedIn)
             return false
@@ -1051,7 +1070,7 @@ class SettingsViewModel(
                         Logger.w("getAllGoogleAccount", "set used: $it")
                     }
                 acc.netscapeCookie?.let { commonRepository.writeTextToFile(it, (getFileDir() + "/cookie.txt")) }.let {
-                    Logger.d("getAllGoogleAccount", "addAccount: write cookie file: $it")
+
                 }
                 dataStoreManager.setCookie(acc.cache ?: "", acc.pageId)
                 dataStoreManager.setLoggedIn(true)
@@ -1342,6 +1361,23 @@ class SettingsViewModel(
         }
     }
 
+    private val _preferredAudioLanguage = MutableStateFlow("")
+    val preferredAudioLanguage: StateFlow<String> = _preferredAudioLanguage
+
+    fun getPreferredAudioLanguage() {
+        viewModelScope.launch {
+            dataStoreManager.preferredAudioLanguage.collect { language ->
+                _preferredAudioLanguage.emit(language)
+            }
+        }
+    }
+
+    fun setPreferredAudioLanguage(language: String) {
+        viewModelScope.launch {
+            dataStoreManager.setPreferredAudioLanguage(language)
+        }
+    }
+
     private var _delayEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val delayEnabled: StateFlow<Boolean> = _delayEnabled
 
@@ -1363,6 +1399,17 @@ class SettingsViewModel(
     private var _reverbMix: MutableStateFlow<Float> = MutableStateFlow(DEFAULT_REVERB_MIX)
     val reverbMix: StateFlow<Float> = _reverbMix
 
+    private var _eightDEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val eightDEnabled: StateFlow<Boolean> = _eightDEnabled
+
+    private var _eightDDirection: MutableStateFlow<EightDDirection> = MutableStateFlow(EightDDirection.LEFT_TO_RIGHT)
+    val eightDDirection: StateFlow<EightDDirection> = _eightDDirection
+
+    private var _eightDPeriodSeconds: MutableStateFlow<Float> = MutableStateFlow(EightDEffect.DEFAULT_PERIOD_SECONDS)
+    val eightDPeriodSeconds: StateFlow<Float> = _eightDPeriodSeconds
+
+    val eightDAvailable: StateFlow<Boolean> = mediaPlayerHandler.player.eightDAvailable
+
     private var audioEffectCollectorsStarted = false
 
     fun getAudioEffects() {
@@ -1380,6 +1427,9 @@ class SettingsViewModel(
                 }
             }
             launch { dataStoreManager.reverbMix.collect { _reverbMix.emit(it) } }
+            launch { dataStoreManager.eightDEnabled.collect { _eightDEnabled.emit(it == DataStoreManager.TRUE) } }
+            launch { dataStoreManager.eightDDirection.collect { _eightDDirection.emit(EightDDirection.fromStored(it)) } }
+            launch { dataStoreManager.eightDPeriodSeconds.collect { _eightDPeriodSeconds.emit(it) } }
         }
     }
 
@@ -1409,6 +1459,18 @@ class SettingsViewModel(
 
     fun setReverbMix(mix: Float) {
         viewModelScope.launch { dataStoreManager.setReverbMix(mix) }
+    }
+
+    fun setEightDEnabled(enabled: Boolean) {
+        viewModelScope.launch { dataStoreManager.setEightDEnabled(enabled) }
+    }
+
+    fun setEightDDirection(direction: EightDDirection) {
+        viewModelScope.launch { dataStoreManager.setEightDDirection(direction) }
+    }
+
+    fun setEightDPeriodSeconds(seconds: Float) {
+        viewModelScope.launch { dataStoreManager.setEightDPeriodSeconds(seconds) }
     }
 
     fun applyDelayPreset(

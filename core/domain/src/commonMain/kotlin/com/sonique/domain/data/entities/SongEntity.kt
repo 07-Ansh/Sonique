@@ -34,5 +34,9 @@ data class SongEntity(
     val canvasThumbUrl: String? = null,
 ) : RecentlyType {
     override fun objectType(): RecentlyType.Type = RecentlyType.Type.SONG
+
+    companion object {
+        const val SMART_DOWNLOAD = "smart_download"
+    }
 }
 

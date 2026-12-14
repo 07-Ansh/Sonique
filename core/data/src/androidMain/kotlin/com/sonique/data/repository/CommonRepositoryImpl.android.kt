@@ -65,7 +65,7 @@ actual fun getCookies(url: String, packageName: String): CookieItem {
             db.close()
             CookieItem(url, cookieList)
         } catch (e: Exception) {
-            e.printStackTrace()
+            com.sonique.logger.Logger.e("CommonRepositoryImpl.android", "Operation failed", e)
             CookieItem(url, emptyList())
         }
 }

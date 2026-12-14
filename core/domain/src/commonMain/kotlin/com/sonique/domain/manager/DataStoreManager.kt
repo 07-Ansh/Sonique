@@ -1,10 +1,12 @@
 package com.sonique.domain.manager
 
 import com.sonique.domain.data.model.network.ProxyConfiguration
+import com.sonique.domain.data.player.EightDDirection
 import com.sonique.domain.data.player.ReverbPreset
 import kotlinx.coroutines.flow.Flow
 
 interface DataStoreManager {
+    val playbackSettings: Flow<PlaybackSettings>
     val appVersion: Flow<String>
 
     suspend fun setAppVersion(version: String)
@@ -219,7 +221,6 @@ interface DataStoreManager {
 
     suspend fun setProxyPort(proxyPort: Int)
 
-    fun getJVMProxy(): ProxyConfiguration?
 
     val endlessQueue: Flow<String>
 
@@ -250,11 +251,11 @@ interface DataStoreManager {
 
     val playbackSpeed: Flow<Float>
 
-    fun setPlaybackSpeed(speed: Float)
+    suspend fun setPlaybackSpeed(speed: Float)
 
     val pitch: Flow<Int>
 
-    fun setPitch(pitch: Int)
+    suspend fun setPitch(pitch: Int)
 
     val dataSyncId: Flow<String>
 
@@ -298,11 +299,31 @@ interface DataStoreManager {
 
     suspend fun setYoutubeSubtitleLanguage(language: String)
 
+    /**
+     * Language code (e.g. "en") of the audio track to prefer on videos that ship several — dubbed
+     * podcasts and creator videos. Empty means the original authentic track.
+     */
+    val preferredAudioLanguage: Flow<String>
+
+    suspend fun setPreferredAudioLanguage(language: String)
+
 
 
     val backupDownloaded: Flow<String>
 
     suspend fun setBackupDownloaded(backupDownloaded: Boolean)
+
+    val smartDownloadsEnabled: Flow<String>
+
+    suspend fun setSmartDownloadsEnabled(enabled: String)
+
+    val smartDownloadsCount: Flow<Int>
+
+    suspend fun setSmartDownloadsCount(count: Int)
+
+    val smartDownloadsLastRun: Flow<Long>
+
+    suspend fun setSmartDownloadsLastRun(timestamp: Long)
 
     val enableLiquidGlass: Flow<String>
 
@@ -353,6 +374,15 @@ interface DataStoreManager {
 
     val reverbMix: Flow<Float>
     suspend fun setReverbMix(mix: Float)
+
+    val eightDEnabled: Flow<String>
+    suspend fun setEightDEnabled(enabled: Boolean)
+
+    val eightDDirection: Flow<String>
+    suspend fun setEightDDirection(direction: EightDDirection)
+
+    val eightDPeriodSeconds: Flow<Float>
+    suspend fun setEightDPeriodSeconds(seconds: Float)
 
     val lyricsOffsetMs: Flow<Int>
     suspend fun setLyricsOffsetMs(offsetMs: Int)

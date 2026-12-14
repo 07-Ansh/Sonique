@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sonique.app.viewModel.SettingsViewModel
 import com.sonique.domain.data.player.DelayEffect
+import com.sonique.domain.data.player.EightDDirection
+import com.sonique.domain.data.player.EightDEffect
 import com.sonique.domain.data.player.ReverbPreset
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -45,6 +47,10 @@ import sonique.composeapp.generated.resources.delay_preset_slapback
 import sonique.composeapp.generated.resources.effect_feedback
 import sonique.composeapp.generated.resources.effect_mix
 import sonique.composeapp.generated.resources.effect_time
+import sonique.composeapp.generated.resources.eight_d_direction
+import sonique.composeapp.generated.resources.eight_d_left_to_right
+import sonique.composeapp.generated.resources.eight_d_period
+import sonique.composeapp.generated.resources.eight_d_right_to_left
 import sonique.composeapp.generated.resources.ok
 import sonique.composeapp.generated.resources.reverb_help_cathedral
 import sonique.composeapp.generated.resources.reverb_help_damping
@@ -333,4 +339,46 @@ internal fun EffectSlider(
             )
         }
     }
+}
+
+@Composable
+fun EightDSection(viewModel: SettingsViewModel) {
+    val direction by viewModel.eightDDirection.collectAsStateWithLifecycle()
+    val periodSeconds by viewModel.eightDPeriodSeconds.collectAsStateWithLifecycle()
+
+    EffectCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = stringResource(Res.string.eight_d_direction),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            EffectPresetRow {
+                FilterChip(
+                    selected = direction == EightDDirection.LEFT_TO_RIGHT,
+                    onClick = { viewModel.setEightDDirection(EightDDirection.LEFT_TO_RIGHT) },
+                    label = { Text(stringResource(Res.string.eight_d_left_to_right)) },
+                )
+                FilterChip(
+                    selected = direction == EightDDirection.RIGHT_TO_LEFT,
+                    onClick = { viewModel.setEightDDirection(EightDDirection.RIGHT_TO_LEFT) },
+                    label = { Text(stringResource(Res.string.eight_d_right_to_left)) },
+                )
+            }
+
+            EffectSlider(
+                label = stringResource(Res.string.eight_d_period),
+                value = periodSeconds,
+                valueRange = EightDEffect.MIN_PERIOD_SECONDS..EightDEffect.MAX_PERIOD_SECONDS,
+                snap = { (it * 2f).roundToInt() / 2f },
+                readout = { formatPeriod(it) },
+                onCommit = { viewModel.setEightDPeriodSeconds(it) },
+            )
+        }
+    }
+}
+
+private fun formatPeriod(seconds: Float): String {
+    val tenths = (seconds * 10f).roundToInt()
+    return "${tenths / 10}.${tenths % 10} s"
 }

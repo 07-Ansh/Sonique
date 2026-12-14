@@ -3,7 +3,6 @@ package com.sonique.data.listentogether
 import com.sonique.common.MERGING_DATA_TYPE
 import com.sonique.domain.data.model.browse.album.Track
 import com.sonique.domain.mediaservice.handler.MediaPlayerHandler
-import com.sonique.domain.mediaservice.handler.QueueData
 import com.sonique.domain.mediaservice.handler.SimpleMediaState
 import com.sonique.domain.data.model.listentogether.RoomTrack
 import com.sonique.domain.data.player.GenericMediaItem
@@ -24,6 +23,13 @@ import com.sonique.listentogether.PlaybackActions
 import com.sonique.listentogether.TrackInfo
 
 private const val TAG = "ListenTogetherBridge"
+
+internal fun shouldPublishRoomSeek(progress: SimpleMediaState.Progress, previousPosition: Long?, elapsedMs: Long, isPlaying: Boolean): Boolean {
+    if (progress.isSeek) return true
+    if (previousPosition == null) return false
+    val expected = previousPosition + if (isPlaying) elapsedMs else 0L
+    return abs(progress.progress - expected) >= 2_500L
+}
 
 /** What the guest reacts to. A data class so `distinctUntilChanged` compares every field. */
 private data class RoomSnapshot(
@@ -80,16 +86,16 @@ class ListenTogetherPlaybackBridge(
         if (started) return
         started = true
         Logger.i(TAG, "Playback bridge started")
-        scope.launch { suppressCrossfadeWhileInRoom() }
-        scope.launch { watchRoomForGuests() }
-        scope.launch { resyncGuestOnResume() }
-        scope.launch { publishCurrentStateOnJoin() }
-        scope.launch { publishStateWhenSomeoneArrives() }
-        scope.launch { publishQueueAsHost() }
-        scope.launch { publishTrackChangesAsHost() }
-        scope.launch { publishPlayPauseAsHost() }
-        scope.launch { publishSeeksAsHost() }
-        scope.launch { answerBufferBarrier() }
+        scope.launch(Dispatchers.Main.immediate) { suppressCrossfadeWhileInRoom() }
+        scope.launch(Dispatchers.Main.immediate) { watchRoomForGuests() }
+        scope.launch(Dispatchers.Main.immediate) { resyncGuestOnResume() }
+        scope.launch(Dispatchers.Main.immediate) { publishCurrentStateOnJoin() }
+        scope.launch(Dispatchers.Main.immediate) { publishStateWhenSomeoneArrives() }
+        scope.launch(Dispatchers.Main.immediate) { publishQueueAsHost() }
+        scope.launch(Dispatchers.Main.immediate) { publishTrackChangesAsHost() }
+        scope.launch(Dispatchers.Main.immediate) { publishPlayPauseAsHost() }
+        scope.launch(Dispatchers.Main.immediate) { publishSeeksAsHost() }
+        scope.launch(Dispatchers.Main.immediate) { answerBufferBarrier() }
     }
 
     /**
@@ -195,7 +201,7 @@ class ListenTogetherPlaybackBridge(
                     }
                     applyTransport(playing, position)
                 } catch (e: Exception) {
-                    Logger.e(TAG, "Failed to apply remote state: ${e.message}")
+                    Logger.e(TAG, "Failed to apply remote state: ${e::class.simpleName}")
                 } finally {
                     applyingRemote = false
                 }
@@ -328,7 +334,7 @@ class ListenTogetherPlaybackBridge(
     /** Republishes the queue whenever the host's own queue changes. */
     private suspend fun publishQueueAsHost() {
         handler.queueData
-            .map { (it as? QueueData.Data)?.listTracks?.map { t -> t.videoId }.orEmpty() }
+            .map { it?.data?.listTracks?.map { t -> t.videoId }.orEmpty() }
             .distinctUntilChanged()
             .collect { ids ->
                 val state = repository.room.value
@@ -338,7 +344,7 @@ class ListenTogetherPlaybackBridge(
     }
 
     private fun publishQueue() {
-        val data = handler.queueData.value as? QueueData.Data ?: return
+        val data = handler.queueData.value?.data ?: return
         val tracks = data.listTracks.map { it.toTrackInfo() }
         if (tracks.isEmpty()) return
         session.sendQueue(tracks, data.playlistName.orEmpty())
@@ -349,7 +355,7 @@ class ListenTogetherPlaybackBridge(
         val item = handler.nowPlaying.value ?: return
         if (item.mediaId.isBlank()) return
         lastPublishedTrackId = item.mediaId
-        val data = handler.queueData.value as? QueueData.Data
+        val data = handler.queueData.value?.data
         session.sendPlaybackAction(
             action = PlaybackActions.CHANGE_TRACK,
             trackId = item.mediaId,
@@ -379,7 +385,7 @@ class ListenTogetherPlaybackBridge(
                 if (item.mediaId == lastPublishedTrackId) return@collect
                 lastPublishedTrackId = item.mediaId
                 Logger.i(TAG, "Host publishing track change: ${item.mediaId}")
-                val data = handler.queueData.value as? QueueData.Data
+                val data = handler.queueData.value?.data
                 session.sendPlaybackAction(
                     action = PlaybackActions.CHANGE_TRACK,
                     trackId = item.mediaId,
@@ -439,16 +445,15 @@ class ListenTogetherPlaybackBridge(
      * Neither `nowPlaying` nor `controlState` changes when the host drags the scrubber, so without
      * this a seek is simply never sent and guests keep playing from wherever they were.
      *
-     * Detected off `SimpleMediaState.Progress`, which both platforms already emit — ListenTogether uses
-     * Media3's `onPositionDiscontinuity(DISCONTINUITY_REASON_SEEK)`, but that is an Android-only
-     * API and Desktop runs mpv. A seek is a position that moved further than wall-clock time could
-     * account for; ordinary playback advances roughly in step with it.
+     * Android marks explicit player seek events in `SimpleMediaState.Progress`, including while
+     * paused. Platforms without that event retain the progress-jump fallback.
      */
     private suspend fun publishSeeksAsHost() {
         var lastProgress = 0L
         var lastAt = 0L
         handler.simpleMediaState.collect { mediaState ->
-            val progress = (mediaState as? SimpleMediaState.Progress)?.progress ?: return@collect
+            val progressState = mediaState as? SimpleMediaState.Progress ?: return@collect
+            val progress = progressState.progress
             val now = PROCESS_START.elapsedNow().inWholeMilliseconds
             val previous = lastProgress
             val previousAt = lastAt
@@ -457,11 +462,9 @@ class ListenTogetherPlaybackBridge(
 
             val state = repository.room.value
             if (!state.inRoom || !state.isHost || applyingRemote) return@collect
-            if (previousAt == 0L) return@collect
-
             val elapsed = now - previousAt
             val expected = previous + if (handler.player.isPlaying) elapsed else 0L
-            if (kotlin.math.abs(progress - expected) < SEEK_DETECT_MS) return@collect
+            if (!shouldPublishRoomSeek(progressState, previous.takeIf { previousAt != 0L }, elapsed, handler.player.isPlaying)) return@collect
 
             Logger.i(TAG, "Host publishing SEEK to $progress (expected ~$expected)")
             session.sendPlaybackAction(
@@ -536,11 +539,6 @@ class ListenTogetherPlaybackBridge(
          */
         const val SEEK_TOLERANCE_MS = 750L
 
-        /**
-         * A jump larger than this is a seek rather than playback advancing. Comfortably above the
-         * progress tick interval so ordinary drift never trips it.
-         */
-        const val SEEK_DETECT_MS = 2_500L
         const val READY_BUFFER_PERCENT = 5
     }
 }

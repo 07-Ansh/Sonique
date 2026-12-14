@@ -8,6 +8,9 @@ import android.os.Build
 import android.os.storage.StorageManager
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.PreferencesFileSerializer
 import coil3.imageLoader
 import com.eygraber.uri.Uri
 import com.eygraber.uri.toAndroidUri
@@ -25,7 +28,7 @@ import com.sonique.app.extension.getSizeOfFile
 import com.sonique.app.extension.zipInputStream
 import com.sonique.app.extension.zipOutputStream
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import multiplatform.network.cmptoast.ToastGravity
 import multiplatform.network.cmptoast.showToast
@@ -36,6 +39,7 @@ import sonique.composeapp.generated.resources.restore_success
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -98,66 +102,65 @@ actual suspend fun restoreNative(
     getData: () -> Unit,
 ) {
     val application: Context = getKoin().get()
-    application.applicationContext.contentResolver.openInputStream(uri.toAndroidUri())?.use {
-        it.zipInputStream().use { inputStream ->
-            var entry =
-                try {
-                    inputStream.nextEntry
-                } catch (e: Exception) {
-                    null
-                }
+    val source = application.applicationContext.contentResolver.openInputStream(uri.toAndroidUri())
+        ?: throw IOException("Unable to open the backup")
+    source.use {
+        ValidatedSettingsBackup.stage(it, application.cacheDir).use { backup ->
+            val preferences = getKoin().get<DataStore<Preferences>>()
+            // Do not restore other files if the current store cannot accept a transaction.
+            preferences.data.first()
+            backup.file.inputStream().buffered().zipInputStream().use { inputStream ->
+                var entry = inputStream.nextEntry
 
-            var downloadFolderCleared = false
+                var downloadFolderCleared = false
 
-            while (entry != null) {
-                Logger.d("BackupRestore", "Processing entry: ${entry.name}")
-                when {
-                    entry.name == "$SETTINGS_FILENAME.preferences_pb" -> {
-                        (application.filesDir / "datastore" / "$SETTINGS_FILENAME.preferences_pb")
-                            .outputStream()
-                            .use { outputStream ->
+                while (entry != null) {
+                    Logger.d("BackupRestore", "Processing entry: ${entry.name}")
+                    when {
+                        entry.name == "$SETTINGS_FILENAME.preferences_pb" -> {
+                            // Already parsed from the staged archive; commit through DataStore below.
+                        }
+
+                        entry.name == DB_NAME -> {
+                            withContext(Dispatchers.IO) {
+                                commonRepository.databaseDaoCheckpoint()
+                                commonRepository.closeDatabase()
+                            }
+                            FileOutputStream(commonRepository.getDatabasePath()).use { outputStream ->
                                 inputStream.copyTo(outputStream)
                             }
-                    }
-
-                    entry.name == DB_NAME -> {
-                        runBlocking(Dispatchers.IO) {
-                            commonRepository.databaseDaoCheckpoint()
-                            commonRepository.closeDatabase()
                         }
-                        FileOutputStream(commonRepository.getDatabasePath()).use { outputStream ->
-                            inputStream.copyTo(outputStream)
-                        }
-                    }
 
-                    entry.name == EXOPLAYER_DB_NAME -> {
-                        FileOutputStream(application.getDatabasePath(EXOPLAYER_DB_NAME)).use { outputStream ->
-                            inputStream.copyTo(outputStream)
+                        entry.name == EXOPLAYER_DB_NAME -> {
+                            FileOutputStream(application.getDatabasePath(EXOPLAYER_DB_NAME)).use { outputStream ->
+                                inputStream.copyTo(outputStream)
+                            }
                         }
-                    }
 
-                    entry.name.startsWith("$DOWNLOAD_EXOPLAYER_FOLDER/") -> {
-                        Logger.d("BackupRestore", "Found download entry: ${entry.name}")
+                        entry.name.startsWith("$DOWNLOAD_EXOPLAYER_FOLDER/") -> {
+                            Logger.d("BackupRestore", "Found download entry: ${entry.name}")
                          
-                        if (!downloadFolderCleared) {
-                            val downloadFolder = application.filesDir / DOWNLOAD_EXOPLAYER_FOLDER
-                            Logger.d("BackupRestore", "=== RESTORE: Download folder contents BEFORE clearing ===")
-                            debugFolderContents(downloadFolder)
-                            Logger.d("BackupRestore", "Clearing download folder: ${downloadFolder.absolutePath}")
-                            clearFolder(downloadFolder)
-                            Logger.d("BackupRestore", "=== RESTORE: Download folder contents AFTER clearing ===")
-                            debugFolderContents(downloadFolder)
-                            downloadFolderCleared = true
+                            if (!downloadFolderCleared) {
+                                val downloadFolder = application.filesDir / DOWNLOAD_EXOPLAYER_FOLDER
+                                Logger.d("BackupRestore", "=== RESTORE: Download folder contents BEFORE clearing ===")
+                                debugFolderContents(downloadFolder)
+                                Logger.d("BackupRestore", "Clearing download folder: ${downloadFolder.absolutePath}")
+                                clearFolder(downloadFolder)
+                                Logger.d("BackupRestore", "=== RESTORE: Download folder contents AFTER clearing ===")
+                                debugFolderContents(downloadFolder)
+                                downloadFolderCleared = true
+                            }
+                            restoreFolder(entry.name, inputStream, "download")
                         }
-                        restoreFolder(entry.name, inputStream, "download")
-                    }
 
-                    else -> {
-                        Logger.d("BackupRestore", "Unhandled entry: ${entry.name}")
+                        else -> {
+                            Logger.d("BackupRestore", "Unhandled entry: ${entry.name}")
+                        }
                     }
+                    entry = inputStream.nextEntry
                 }
-                entry = inputStream.nextEntry
             }
+            backup.restorePreferences(preferences)
         }
     }
      
@@ -248,7 +251,11 @@ private fun restoreFolder(
 
      
     val relativePath = entryName.removePrefix("$baseFolderName/")
-    val targetFile = application.filesDir / baseFolderName / relativePath
+    val baseFolder = (application.filesDir / baseFolderName).canonicalFile
+    val targetFile = (baseFolder / relativePath).canonicalFile
+    if (!targetFile.path.startsWith(baseFolder.path + File.separator)) {
+        throw IOException("Backup download path escapes its directory")
+    }
 
     Logger.d("BackupRestore", "Target file path: ${targetFile.absolutePath}")
     Logger.d("BackupRestore", "Relative path: $relativePath")
@@ -285,14 +292,12 @@ actual suspend fun backupNative(
     val application: Context = getKoin().get()
     application.applicationContext.contentResolver.openOutputStream(uri.toAndroidUri())?.use {
         it.buffered().zipOutputStream().use { outputStream ->
-            (application.filesDir / "datastore" / "$SETTINGS_FILENAME.preferences_pb")
-                .inputStream()
-                .buffered()
-                .use { inputStream ->
-                    outputStream.putNextEntry(ZipEntry("$SETTINGS_FILENAME.preferences_pb"))
-                    inputStream.copyTo(outputStream)
-                }
-            runBlocking(Dispatchers.IO) {
+            outputStream.putNextEntry(ZipEntry("$SETTINGS_FILENAME.preferences_pb"))
+            PreferencesFileSerializer.writeTo(
+                getKoin().get<DataStore<Preferences>>().data.first(),
+                outputStream,
+            )
+            withContext(Dispatchers.IO) {
                 commonRepository.databaseDaoCheckpoint()
             }
             FileInputStream(commonRepository.getDatabasePath()).use { inputStream ->

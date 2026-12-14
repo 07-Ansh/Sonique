@@ -76,8 +76,6 @@ import com.sonique.app.ui.navigation.destination.list.PlaylistDestination
 import com.sonique.app.ui.navigation.destination.player.FullscreenDestination
 import com.sonique.app.ui.navigation.graph.AppNavigationGraph
 import com.sonique.app.ui.screen.MiniPlayer
-import com.sonique.app.ui.screen.player.NowPlayingScreen
-import com.sonique.app.ui.screen.player.NowPlayingScreenContent
 import com.sonique.app.ui.screen.player.NewPlayerScreen
 import com.sonique.app.ui.theme.AppTheme
 import com.sonique.app.ui.theme.typo
@@ -160,14 +158,13 @@ fun App(
                 }
             }
         } catch (e: Exception) {
-            com.sonique.logger.Logger.e("AppNavigation", "Navigation error handled: ${e.message}")
+            com.sonique.logger.Logger.e("AppNavigation", "Navigation error handled: ${e::class.simpleName}")
         }
     }
 
     val reloadDestination by viewModel.reloadDestination.collectAsStateWithLifecycle()
     val enableLiquidGlass by viewModel.enableLiquidGlass.collectAsStateWithLifecycle()
     val enablePageTransitions by viewModel.enablePageTransitions.collectAsStateWithLifecycle()
-    val playerScreenStyle by viewModel.playerScreenStyle.collectAsStateWithLifecycle()
 
     LaunchedEffect(reloadDestination) {
         val destination = reloadDestination
@@ -612,12 +609,11 @@ fun App(
                                                         RoundedCornerShape(12.dp),
                                                     ),
                                             ) {
-                                                NowPlayingScreenContent(
+                                                NewPlayerScreen(
                                                     navController = navController,
                                                     sharedViewModel = viewModel,
-                                                    isExpanded = true,
+                                                    isVisible = true,
                                                     dismissIcon = Icons.AutoMirrored.Rounded.ArrowForwardIos,
-                                                    onSwipeEnabledChange = {},
                                                 ) {
                                                     isShowNowPlaylistScreen = false
                                                 }
@@ -678,19 +674,11 @@ fun App(
                                 alpha = if (playerOffsetY.value >= screenHeightPx) 0f else 1f
                             }
                     ) {
-                        if (playerScreenStyle != "classic") {
-                            NewPlayerScreen(
-                                navController = navController,
-                                isVisible = isShowNowPlaylistScreen,
-                            ) {
-                                isShowNowPlaylistScreen = false
-                            }
-                        } else {
-                            NowPlayingScreen(
-                                navController = navController,
-                            ) {
-                                isShowNowPlaylistScreen = false
-                            }
+                        NewPlayerScreen(
+                            navController = navController,
+                            isVisible = isShowNowPlaylistScreen,
+                        ) {
+                            isShowNowPlaylistScreen = false
                         }
                     }
                 }

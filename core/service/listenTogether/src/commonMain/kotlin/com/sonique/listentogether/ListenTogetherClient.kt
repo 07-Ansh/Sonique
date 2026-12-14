@@ -87,7 +87,7 @@ class ListenTogetherClient(
      * Read on every connection attempt rather than captured once, so changing the server in
      * settings takes effect on the next connect instead of needing the screen to be recreated.
      */
-    private val serverUrl: () -> String = { DEFAULT_SERVER_URL },
+    private val serverUrl: suspend () -> String = { DEFAULT_SERVER_URL },
     /**
      * MUST be monotonic — [ServerClock] compares it against itself. The default is Kotlin's own
      * monotonic source, which needs no expect/actual; a platform with a better one (Android's
@@ -188,7 +188,7 @@ class ListenTogetherClient(
             live.send(Frame.Binary(true, codec.encode(msgType, payload)))
             true
         }.getOrElse { e ->
-            Logger.w(TAG, "Send failed for $msgType: ${e.message}")
+            Logger.w(TAG, "Send failed for $msgType: ${e::class.simpleName}")
             false
         }
     }
@@ -339,7 +339,7 @@ class ListenTogetherClient(
 
             MessageTypes.ERROR -> {
                 val error = payload as? ErrorPayload
-                Logger.w(TAG, "Server error: ${error?.code} ${error?.message}")
+                Logger.w(TAG, "Server error: ${error?.code} ${error?.let { it::class.simpleName }}")
                 // `error?.code in set` would not compile — Set<String>.contains takes a non-null
                 // String, and a null code is not a rejection anyway.
                 if (error != null && error.code in NON_RECOVERABLE_ERROR_CODES) {

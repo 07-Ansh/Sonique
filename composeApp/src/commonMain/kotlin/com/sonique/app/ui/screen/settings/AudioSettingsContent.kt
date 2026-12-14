@@ -17,6 +17,7 @@ import com.sonique.app.getPlatform
 import com.sonique.app.ui.component.Material3SettingsGroup
 import com.sonique.app.ui.component.Material3SettingsItem
 import com.sonique.app.ui.screen.home.DelaySection
+import com.sonique.app.ui.screen.home.EightDSection
 import com.sonique.app.ui.screen.home.ReverbSection
 import com.sonique.app.viewModel.SettingAlertState
 import com.sonique.app.viewModel.SettingsViewModel
@@ -34,6 +35,7 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
     val coroutineScope = rememberCoroutineScope()
     val quality by viewModel.quality.collectAsStateWithLifecycle()
     val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
+    val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsStateWithLifecycle()
 
     val normalizeVolumeFlow = remember(viewModel.normalizeVolume) {
         viewModel.normalizeVolume.map { it == TRUE }
@@ -46,6 +48,8 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
     val skipSilent by skipSilentFlow.collectAsStateWithLifecycle(initialValue = false)
     val delayEnabled by viewModel.delayEnabled.collectAsStateWithLifecycle()
     val reverbEnabled by viewModel.reverbEnabled.collectAsStateWithLifecycle()
+    val eightDEnabled by viewModel.eightDEnabled.collectAsStateWithLifecycle()
+    val eightDAvailable by viewModel.eightDAvailable.collectAsStateWithLifecycle()
     val crossfadeDuration by viewModel.crossfadeDuration.collectAsStateWithLifecycle()
     val crossfadeEnabled by viewModel.crossfadeEnabled.collectAsStateWithLifecycle()
     val crossfadeDjMode by viewModel.crossfadeDjMode.collectAsStateWithLifecycle()
@@ -104,6 +108,32 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
                                 )
                             }
                         }
+                    ),
+                    Material3SettingsItem(
+                        title = { Text(stringResource(Res.string.preferred_audio_language)) },
+                        description = { Text(preferredAudioLanguage.ifEmpty { stringResource(Res.string.original_audio) }) },
+                        onClick = {
+                            coroutineScope.launch {
+                                val invalidCodeMsg = getString(Res.string.invalid_language_code)
+                                viewModel.setAlertData(
+                                    SettingAlertState(
+                                        title = getString(Res.string.preferred_audio_language),
+                                        textField = SettingAlertState.TextFieldData(
+                                            label = getString(Res.string.preferred_audio_language),
+                                            value = preferredAudioLanguage,
+                                            verifyCodeBlock = {
+                                                (it.isEmpty() || it.trim().length == 2) to invalidCodeMsg
+                                            },
+                                        ),
+                                        message = getString(Res.string.preferred_audio_language_message),
+                                        confirm = getString(Res.string.change) to { state ->
+                                            viewModel.setPreferredAudioLanguage(state.textField?.value ?: "")
+                                        },
+                                        dismiss = getString(Res.string.cancel),
+                                    )
+                                )
+                            }
+                        }
                     )
                 )
             )
@@ -149,6 +179,17 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
                             onCheckedChange = { viewModel.setReverbEnabled(it) }
                         )
                     )
+                    if (eightDAvailable) {
+                        add(
+                            Material3SettingsItem(
+                                title = { Text(stringResource(Res.string.audio_eight_d)) },
+                                description = { Text(stringResource(Res.string.audio_eight_d_description)) },
+                                isSwitch = true,
+                                checked = eightDEnabled,
+                                onCheckedChange = { viewModel.setEightDEnabled(it) }
+                            )
+                        )
+                    }
                     if (getPlatform() == Platform.Android) {
                         add(
                             Material3SettingsItem(
@@ -175,6 +216,12 @@ internal fun AudioSettingsContent(viewModel: SettingsViewModel) {
         item {
             AnimatedVisibility(visible = reverbEnabled) {
                 ReverbSection(viewModel)
+            }
+        }
+
+        item {
+            AnimatedVisibility(visible = eightDEnabled && eightDAvailable) {
+                EightDSection(viewModel)
             }
         }
 

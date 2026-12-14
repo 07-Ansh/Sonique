@@ -85,6 +85,16 @@ internal class LocalDataSource(
 
     suspend fun getSong(videoId: String) = databaseDao.getSong(videoId)
 
+    suspend fun getSongsByCategory(category: String) = databaseDao.getSongsByCategory(category)
+
+    suspend fun updateSongCategory(category: String?, videoId: String) = databaseDao.updateSongCategory(category, videoId)
+
+    suspend fun clearCategoryFromNotDownloaded(category: String) = databaseDao.clearCategoryFromNotDownloaded(category)
+
+    suspend fun clearCategoryFromClaimed(category: String) = databaseDao.clearCategoryFromClaimed(category)
+
+    suspend fun getTopPlayedSongsForSmartDownloads(limit: Int) = databaseDao.getTopPlayedSongsForSmartDownloads(limit)
+
     fun getSongAsFlow(videoId: String) = databaseDao.getSongAsFlow(videoId)
 
     suspend fun insertSong(song: SongEntity) = databaseDao.insertSong(song)
@@ -376,6 +386,14 @@ internal class LocalDataSource(
         playlistId: Long,
         listPosition: List<Int>,
     ) = databaseDao.getPlaylistPairSongByListPosition(playlistId, listPosition)
+
+    suspend fun getPlaylistPairSongByRowIds(
+        playlistId: Long,
+        rowIds: List<Int>,
+    ) = databaseDao.getPlaylistPairSongByRowIds(playlistId, rowIds)
+
+    suspend fun getAllPlaylistPairSongByPosition(playlistId: Long) =
+        databaseDao.getAllPlaylistPairSongByPosition(playlistId)
 
     suspend fun getPlaylistPairSongByOffset(
         playlistId: Long,

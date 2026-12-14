@@ -395,6 +395,12 @@
     <string name="audio_delay_description">Echo the sound with a repeating delay</string>
     <string name="audio_reverb">Reverb</string>
     <string name="audio_reverb_description">Place the music in a room, hall or plate</string>
+    <string name="audio_eight_d">8D Audio</string>
+    <string name="audio_eight_d_description">Rotate music around your head using binaural acoustic modeling (best with headphones)</string>
+    <string name="eight_d_direction">Orbit Direction</string>
+    <string name="eight_d_left_to_right">Clockwise</string>
+    <string name="eight_d_right_to_left">Counter-Clockwise</string>
+    <string name="eight_d_period">Orbit Period</string>
     <string name="effect_time">Time</string>
     <string name="effect_feedback">Feedback</string>
     <string name="effect_mix">Mix</string>
@@ -514,5 +520,20 @@
     <string name="lt_waiting_approval">Waiting for the host</string>
     <string name="lt_waiting_approval_desc">They need to let you in. If the code is wrong you will get an error instead.</string>
     <string name="lt_cancel_join">Cancel</string>
+    <string name="preferred_audio_language">Preferred audio language</string>
+    <string name="preferred_audio_language_message">Language code (e.g. en) for YouTube videos with multiple audio dub tracks. Leave empty for the original track.</string>
+    <string name="original_audio">Original audio</string>
+    <string name="invalid_language_code">Please enter a valid 2-letter language code or leave empty</string>
+    <string name="liked_songs_count">%1$d songs</string>
+    <string name="liked_songs_count_single">1 song</string>
+    <string name="play_liked_songs">Play liked songs</string>
+    <string name="shuffle_liked_songs">Shuffle liked songs</string>
+    <string name="cached_songs">Cached Songs</string>
+    <string name="no_cached_songs">No cached songs found</string>
+    <string name="cached_songs_desc">Songs stored automatically in your playback cache</string>
+    <string name="smart_downloads">Smart Downloads</string>
+    <string name="smart_downloads_description">Automatically keep your most-played songs downloaded for offline listening over Wi-Fi</string>
+    <string name="smart_downloads_size">Download Limit</string>
+    <string name="smart_downloads_size_value">%d songs</string>
 </resources>
 

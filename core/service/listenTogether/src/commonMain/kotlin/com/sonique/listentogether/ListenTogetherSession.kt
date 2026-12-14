@@ -109,6 +109,7 @@ class ListenTogetherSession(
     val state: StateFlow<ListenTogetherState> = _state.asStateFlow()
 
     private var pump: Job? = null
+    private val playbackSender = OrderedPlaybackSender(this) { client.send(MessageTypes.PLAYBACK_ACTION, it) }
 
     /** Host-side conveniences from settings; both default off, matching the design's toggles. */
     var autoApproveJoins: Boolean = false
@@ -124,6 +125,7 @@ class ListenTogetherSession(
     }
 
     fun disconnect() {
+        playbackSender.clear()
         client.disconnect()
         _state.value = ListenTogetherState()
     }
@@ -152,6 +154,7 @@ class ListenTogetherSession(
 
     fun leaveRoom() =
         launch {
+            playbackSender.clear()
             client.send(MessageTypes.LEAVE_ROOM, LeaveRoomPayload())
             // The server sends nothing back for leave_room, so the local state is cleared here —
             // waiting for a confirmation that never arrives would leave the room UI on screen.
@@ -216,40 +219,21 @@ class ListenTogetherSession(
         trackInfo: TrackInfo?,
         queue: List<TrackInfo> = emptyList(),
         queueTitle: String = "",
-    ) = launch {
-        client.send(
-            MessageTypes.PLAYBACK_ACTION,
-            PlaybackActionPayload(
-                action = action,
-                trackId = trackId,
-                position = position,
-                trackInfo = trackInfo,
-                // Carried on the SAME message as the track deliberately. Sent separately they are
-                // two independent sends with no ordering guarantee, and a queue arriving after the
-                // track means the guest has already committed to a one-track queue — it then plays
-                // its own next song and the room splits one track later.
-                queue = queue,
-                queueTitle = queueTitle,
-                capturedAtServerTime = client.serverNow() ?: 0L,
-            ),
-        )
-    }
+    ) = playbackSender.submit(
+        PlaybackActionPayload(
+            action = action, trackId = trackId, position = position, trackInfo = trackInfo,
+            queue = queue.toList(), queueTitle = queueTitle,
+            capturedAtServerTime = client.serverNow() ?: 0L,
+        ),
+    )
 
-    /** Publishes the whole queue. Host only; guests take the host's order verbatim. */
-    fun sendQueue(
-        tracks: List<TrackInfo>,
-        queueTitle: String,
-    ) = launch {
-        client.send(
-            MessageTypes.PLAYBACK_ACTION,
-            PlaybackActionPayload(
-                action = PlaybackActions.SYNC_QUEUE,
-                queue = tracks,
-                queueTitle = queueTitle,
-                capturedAtServerTime = client.serverNow() ?: 0L,
-            ),
-        )
-    }
+    /** Publishes the whole queue in the same ordered stream as transport commands. */
+    fun sendQueue(tracks: List<TrackInfo>, queueTitle: String) = playbackSender.submit(
+        PlaybackActionPayload(
+            action = PlaybackActions.SYNC_QUEUE, queue = tracks.toList(), queueTitle = queueTitle,
+            capturedAtServerTime = client.serverNow() ?: 0L,
+        ),
+    )
 
     /** See `ServerClock.positionAt` — corrects a room position for time spent in flight. */
     fun positionAt(
@@ -340,6 +324,7 @@ class ListenTogetherSession(
                         currentTrack = p.state?.currentTrack,
                         isPlaying = p.state?.isPlaying ?: false,
                         position = p.state?.position ?: 0L,
+                        lastActionServerTime = p.state?.lastUpdate ?: 0L,
                     )
                 }
             }
@@ -423,36 +408,26 @@ class ListenTogetherSession(
             MessageTypes.BUFFER_COMPLETE ->
                 _state.update { s -> s.copy(waitingFor = emptyList(), members = s.members.map { it.copy(isBuffering = false) }) }
 
+            MessageTypes.RECONNECTED -> {
+                val p = payload as? ReconnectedPayload ?: return
+                _state.update {
+                    it.copy(roomCode = p.roomCode, selfUserId = p.userId, isHost = p.isHost,
+                        members = p.state?.users.orEmpty().map { user -> user.toMember() },
+                        currentTrack = p.state?.currentTrack, queue = p.state?.queue.orEmpty(),
+                        isPlaying = p.state?.isPlaying ?: false, position = p.state?.position ?: 0L,
+                        lastActionServerTime = p.state?.lastUpdate ?: 0L, error = null)
+                }
+                requestSync()
+            }
+
             MessageTypes.SYNC_STATE -> {
                 val p = payload as? SyncStatePayload ?: return
-                _state.update {
-                    it.copy(
-                        currentTrack = p.currentTrack,
-                        isPlaying = p.isPlaying,
-                        position = p.position,
-                        // Only replace the queue when the server actually sent one — sync_state
-                        // with an empty queue means "nothing to say", not "the queue is empty".
-                        queue = p.queue.ifEmpty { it.queue },
-                    )
-                }
+                _state.update { it.withSyncState(p) }
             }
 
             MessageTypes.SYNC_PLAYBACK, MessageTypes.PLAYBACK_ACTION -> {
                 val p = payload as? PlaybackActionPayload ?: return
-                _state.update {
-                    it.copy(
-                        currentTrack = p.trackInfo ?: it.currentTrack,
-                        isPlaying =
-                            when (p.action) {
-                                PlaybackActions.PAUSE -> false
-                                PlaybackActions.PLAY -> true
-                                else -> it.isPlaying
-                            },
-                        position = if (p.action == PlaybackActions.SYNC_QUEUE) it.position else p.position,
-                        queue = p.queue.ifEmpty { it.queue },
-                        lastActionServerTime = p.capturedAtServerTime,
-                    )
-                }
+                _state.update { it.withPlaybackAction(p) }
             }
 
             MessageTypes.SUGGESTION_RECEIVED -> {
@@ -476,7 +451,7 @@ class ListenTogetherSession(
                 // `rate_limited` is about one message, not the session, and showing it would put an
                 // alarming banner up for something the user cannot act on.
                 if (p.code != "rate_limited") {
-                    Logger.w(TAG, "Server error ${p.code}: ${p.message}")
+                    Logger.w(TAG, "Server error ${p.code}: ${p::class.simpleName}")
                     // An error while waiting to be let in ends that wait — most often a bad code.
                     _state.update {
                         it.copy(pendingJoinCode = null, error = p.message.ifBlank { p.code })

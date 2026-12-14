@@ -34,16 +34,21 @@ import sonique.composeapp.generated.resources.music_video
 import sonique.composeapp.generated.resources.new_release
 import sonique.composeapp.generated.resources.song
 import sonique.composeapp.generated.resources.view_count
+import com.sonique.domain.repository.SongRepository
+import com.sonique.domain.data.model.searchResult.songs.Album
+import com.sonique.domain.data.model.searchResult.songs.Artist
+import com.sonique.domain.data.model.searchResult.songs.Thumbnail
 
 class HomeViewModel(
     private val dataStoreManager: DataStoreManager,
     private val homeRepository: HomeRepository,
+    private val songRepository: SongRepository,
 ) : BaseViewModel() {
     private val _homeItemList: MutableStateFlow<List<HomeItem>> =
         MutableStateFlow(cachedHomeItemList ?: listOf())
     val homeItemList: StateFlow<List<HomeItem>> = _homeItemList
 
-    private val _speedDialData: MutableStateFlow<HomeItem?> = MutableStateFlow(null)
+    private val _speedDialData: MutableStateFlow<HomeItem?> = MutableStateFlow(cachedSpeedDialData)
     val speedDialData: StateFlow<HomeItem?> = _speedDialData
 
     private var _homeListState = MutableStateFlow<ListState>(if (cachedHomeItemList != null) ListState.IDLE else ListState.LOADING)
@@ -92,9 +97,14 @@ class HomeViewModel(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
 
     init {
+        _speedDialData.value = cachedSpeedDialData
         if (!cachedHomeItemList.isNullOrEmpty()) {
             _homeItemList.value = cachedHomeItemList!!
-            _speedDialData.value = calculateSpeedDialData(cachedHomeItemList!!)
+            if (_speedDialData.value == null) {
+                viewModelScope.launch {
+                    populateSpeedDialData(cachedHomeItemList!!)
+                }
+            }
             _continuation.value = cachedContinuation
             _homeListState.value = if (cachedContinuation.isNullOrEmpty()) ListState.PAGINATION_EXHAUST else ListState.IDLE
             loading.value = false
@@ -105,10 +115,12 @@ class HomeViewModel(
                     cachedHomeItemList = cached.homeItems
                     cachedContinuation = cached.continuation
                     _homeItemList.value = cached.homeItems
-                    _speedDialData.value = calculateSpeedDialData(cached.homeItems)
+                    populateSpeedDialData(cached.homeItems)
                     _continuation.value = cached.continuation
                     _homeListState.value = if (cached.continuation.isNullOrEmpty()) ListState.PAGINATION_EXHAUST else ListState.IDLE
                     loading.value = false
+                } else {
+                    populateSpeedDialData(emptyList(), forceLocalFallback = true)
                 }
             }
         }
@@ -237,7 +249,13 @@ class HomeViewModel(
                                 _continuation.value = home.data?.first
                                 val list = home.data?.second ?: listOf()
                                 _homeItemList.value = list
-                                _speedDialData.value = calculateSpeedDialData(list)
+                                if (params == null) {
+                                    populateSpeedDialData(list)
+                                } else {
+                                    if (_speedDialData.value == null || _speedDialData.value?.contents?.isEmpty() == true) {
+                                        populateSpeedDialData(list, forceLocalFallback = true)
+                                    }
+                                }
 
                                 cachedHomeItemList = list
                                 cachedContinuation = home.data?.first
@@ -249,10 +267,12 @@ class HomeViewModel(
                                     _isError.value = true
                                     _continuation.value = null
                                     _homeItemList.value = listOf()
-                                    _speedDialData.value = null
+                                    if (_speedDialData.value == null) {
+                                        populateSpeedDialData(emptyList(), forceLocalFallback = true)
+                                    }
                                     showSnackBarErrorState.emit(home.message ?: "Unknown error")
                                 }
-                                Logger.w("HomeViewModel", "getHomeItemList Error: ${home.message}")
+                                Logger.w("HomeViewModel", "getHomeItemList Error: ${home::class.simpleName}")
                             }
                         }
                         if (_continuation.value.isNullOrEmpty()) {
@@ -299,7 +319,7 @@ class HomeViewModel(
 
                         is Resource.Error -> {
                             _continuation.value = null
-                            Logger.w(tag, "getContinueHomeItem: ${home.message}")
+                            Logger.w(tag, "getContinueHomeItem: ${home::class.simpleName}")
                             showSnackBarErrorState.emit(home.message ?: "Unknown error")
                             _homeListState.value = ListState.PAGINATION_EXHAUST
                         }
@@ -384,6 +404,55 @@ class HomeViewModel(
         )
     }
 
+    private fun SongEntity.toContent(): Content? {
+        if (videoId.isEmpty()) return null
+        return Content(
+            album = albumName?.let { Album(name = it, id = albumId ?: "") },
+            artists = artistName?.map { Artist(name = it, id = "") } ?: emptyList(),
+            description = null,
+            isExplicit = isExplicit,
+            playlistId = null,
+            browseId = null,
+            thumbnails = listOfNotNull(thumbnails?.takeIf { it.isNotBlank() }?.let { Thumbnail(url = it, width = 0, height = 0) }),
+            title = title,
+            videoId = videoId,
+            views = null,
+            durationSeconds = durationSeconds
+        )
+    }
+
+    private suspend fun populateSpeedDialData(homeData: List<HomeItem>, forceLocalFallback: Boolean = false) {
+        val extracted = calculateSpeedDialData(homeData)
+        val targetSize = 54
+        val contents: MutableList<Content> = extracted?.contents?.filterNotNull()?.toMutableList() ?: mutableListOf()
+
+        // Supplement from local Room database when remote items are sparse or missing
+        if (contents.size < 18 || forceLocalFallback) {
+            runCatching {
+                val recentSongs = songRepository.getRecentSong(limit = 30, offset = 0)
+                val localContents = recentSongs.mapNotNull { it.toContent() }
+                for (local in localContents) {
+                    if (contents.size >= targetSize) break
+                    val localVideoId = local.videoId
+                    if (localVideoId != null && contents.none { it.videoId == localVideoId }) {
+                        contents.add(local)
+                    }
+                }
+            }
+        }
+
+        if (contents.isNotEmpty()) {
+            val updated = HomeItem(
+                title = "Continue Listening",
+                contents = contents.distinctBy { it.videoId ?: it.title }.take(targetSize)
+            )
+            _speedDialData.value = updated
+            cachedSpeedDialData = updated
+        } else if (_speedDialData.value == null && cachedSpeedDialData != null) {
+            _speedDialData.value = cachedSpeedDialData
+        }
+    }
+
     fun playAll(item: HomeItem) {
         item.playAllEndpoint?.let { playFromEndpoint(it, item.title) }
     }
@@ -394,6 +463,7 @@ class HomeViewModel(
     }
 
     companion object {
+        private var cachedSpeedDialData: HomeItem? = null
         private var cachedHomeItemList: List<HomeItem>? = null
         private var cachedChart: Chart? = null
         private var cachedNewRelease: List<HomeItem>? = null

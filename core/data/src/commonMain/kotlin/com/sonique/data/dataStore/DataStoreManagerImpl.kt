@@ -12,8 +12,11 @@ import com.sonique.common.SELECTED_LANGUAGE
 import com.sonique.common.SUPPORTED_LANGUAGE
 import com.sonique.common.SponsorBlockType
 import com.sonique.domain.data.model.network.ProxyConfiguration
+import com.sonique.domain.data.player.EightDDirection
+import com.sonique.domain.data.player.EightDEffect
 import com.sonique.domain.data.player.ReverbPreset
 import com.sonique.domain.manager.DataStoreManager
+import com.sonique.domain.manager.PlaybackSettings
 import com.sonique.domain.manager.DataStoreManager.Values.FALSE
 import com.sonique.domain.manager.DataStoreManager.Values.GITHUB
 import com.sonique.domain.manager.DataStoreManager.Values.LOCAL_PLAYLIST_FILTER_OLDER_FIRST
@@ -30,13 +33,52 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import com.sonique.common.QUALITY as COMMON_QUALITY
 
 internal class DataStoreManagerImpl(
     private val settingsDataStore: DataStore<Preferences>,
 ) : DataStoreManager {
+    override val playbackSettings: Flow<PlaybackSettings> = settingsDataStore.data.map { p ->
+        PlaybackSettings(
+            skipSilence = (p[SKIP_SILENT] ?: FALSE) == TRUE,
+            normalizeVolume = (p[NORMALIZE_VOLUME] ?: FALSE) == TRUE,
+            savePlaybackState = (p[SAVE_STATE_OF_PLAYBACK] ?: FALSE) == TRUE,
+            shuffle = (p[SHUFFLE_KEY] ?: FALSE) == TRUE,
+            repeatMode = when (p[REPEAT_KEY] ?: REPEAT_MODE_OFF) { REPEAT_ONE -> 1; REPEAT_ALL -> 2; else -> 0 },
+            speed = p[PLAYBACK_SPEED] ?: 1f,
+            pitch = p[PITCH] ?: 0,
+            cacheSizeMb = p[MAX_SONG_CACHE_SIZE] ?: 2048,
+            proxy = if ((p[USING_PROXY] ?: FALSE) == TRUE) ProxyConfiguration(
+                p[PROXY_HOST] ?: "", p[PROXY_PORT] ?: 8000,
+                if (p[PROXY_TYPE] == PROXY_TYPE_SOCKS) DataStoreManager.ProxyType.PROXY_TYPE_SOCKS
+                else DataStoreManager.ProxyType.PROXY_TYPE_HTTP,
+            ) else null,
+            saveRecentSong = (p[SAVE_RECENT_SONG] ?: TRUE) == TRUE,
+            recentMediaId = p[RECENT_SONG_MEDIA_ID_KEY] ?: "",
+            recentPosition = (p[RECENT_SONG_POSITION_KEY] ?: "0").toLongOrNull() ?: 0,
+            playlistName = p[FROM_SAVED_PLAYLIST] ?: "",
+            endlessQueue = (p[ENDLESS_QUEUE] ?: FALSE) == TRUE,
+            killServiceOnExit = (p[KILL_SERVICE_ON_EXIT] ?: TRUE) == TRUE,
+            keepServiceAlive = (p[KEEP_SERVICE_ALIVE] ?: FALSE) == TRUE,
+            autoCheckForUpdates = (p[AUTO_CHECK_FOR_UPDATES] ?: TRUE) == TRUE,
+            combineLiked = (p[COMBINE_LOCAL_AND_YOUTUBE_LIKED] ?: FALSE) == TRUE,
+            crossfadeEnabled = (p[CROSSFADE_ENABLED] ?: FALSE) == TRUE,
+            crossfadeDurationMs = p[CROSSFADE_DURATION] ?: 5000,
+            crossfadeDjMode = (p[CROSSFADE_DJ_MODE] ?: TRUE) == TRUE,
+            crossfadeSkipAlbum = (p[CROSSFADE_SKIP_ALBUM] ?: FALSE) == TRUE,
+            audioEffects = com.sonique.domain.data.player.AudioEffects(
+                delay = if ((p[DELAY_ENABLED] ?: FALSE) == TRUE) com.sonique.domain.data.player.DelayEffect(
+                    p[DELAY_TIME_MS]?.toIntOrNull() ?: 400, p[DELAY_FEEDBACK]?.toFloatOrNull() ?: 0.45f, p[DELAY_MIX]?.toFloatOrNull() ?: 0.3f,
+                ) else null,
+                reverb = if ((p[REVERB_ENABLED] ?: FALSE) == TRUE) com.sonique.domain.data.player.ReverbEffect(
+                    runCatching { ReverbPreset.valueOf(p[REVERB_PRESET] ?: ReverbPreset.HALL.name) }.getOrDefault(ReverbPreset.HALL),
+                    p[REVERB_MIX]?.toFloatOrNull() ?: 0.35f,
+                ) else null,
+            ),
+        )
+    }
+
     override val appVersion: Flow<String> =
         settingsDataStore.data.map { preferences ->
             preferences[APP_VERSION] ?: ""
@@ -841,27 +883,6 @@ internal class DataStoreManagerImpl(
         }
     }
 
-    override fun getJVMProxy(): ProxyConfiguration? =
-        runBlocking {
-            try {
-                if (usingProxy.first() == TRUE) {
-                    val proxyType = proxyType.first()
-                    val proxyHost = proxyHost.first()
-                    val proxyPort = proxyPort.first()
-                    return@runBlocking ProxyConfiguration(
-                        proxyHost,
-                        proxyPort,
-                        proxyType,
-                    )
-                } else {
-                    return@runBlocking null
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                return@runBlocking null
-            }
-        }
-
     override val endlessQueue =
         settingsDataStore.data.map { preferences ->
             preferences[ENDLESS_QUEUE] ?: FALSE
@@ -994,8 +1015,8 @@ internal class DataStoreManagerImpl(
             preferences[PLAYBACK_SPEED] ?: 1.0f
         }
 
-    override fun setPlaybackSpeed(speed: Float) {
-        runBlocking {
+    override suspend fun setPlaybackSpeed(speed: Float) {
+        withContext(Dispatchers.IO) {
             settingsDataStore.edit { settings ->
                 settings[PLAYBACK_SPEED] = speed
             }
@@ -1007,8 +1028,8 @@ internal class DataStoreManagerImpl(
             preferences[PITCH] ?: 0
         }
 
-    override fun setPitch(pitch: Int) {
-        runBlocking {
+    override suspend fun setPitch(pitch: Int) {
+        withContext(Dispatchers.IO) {
             settingsDataStore.edit { settings ->
                 settings[PITCH] = pitch
             }
@@ -1182,6 +1203,19 @@ internal class DataStoreManagerImpl(
         }
     }
 
+    override val preferredAudioLanguage =
+        settingsDataStore.data.map { preferences ->
+            preferences[PREFERRED_AUDIO_LANGUAGE] ?: ""
+        }
+
+    override suspend fun setPreferredAudioLanguage(language: String) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[PREFERRED_AUDIO_LANGUAGE] = language.trim()
+            }
+        }
+    }
+
 
 
     override val backupDownloaded: Flow<String> =
@@ -1199,6 +1233,45 @@ internal class DataStoreManagerImpl(
                 settingsDataStore.edit { settings ->
                     settings[BACKUP_DOWNLOADED] = FALSE
                 }
+            }
+        }
+    }
+
+    override val smartDownloadsEnabled: Flow<String> =
+        settingsDataStore.data.map { preferences ->
+            preferences[SMART_DOWNLOADS_ENABLED] ?: FALSE
+        }
+
+    override suspend fun setSmartDownloadsEnabled(enabled: String) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[SMART_DOWNLOADS_ENABLED] = enabled
+            }
+        }
+    }
+
+    override val smartDownloadsCount: Flow<Int> =
+        settingsDataStore.data.map { preferences ->
+            preferences[SMART_DOWNLOADS_COUNT] ?: 25
+        }
+
+    override suspend fun setSmartDownloadsCount(count: Int) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[SMART_DOWNLOADS_COUNT] = count
+            }
+        }
+    }
+
+    override val smartDownloadsLastRun: Flow<Long> =
+        settingsDataStore.data.map { preferences ->
+            preferences[SMART_DOWNLOADS_LAST_RUN] ?: 0L
+        }
+
+    override suspend fun setSmartDownloadsLastRun(timestamp: Long) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[SMART_DOWNLOADS_LAST_RUN] = timestamp
             }
         }
     }
@@ -1432,6 +1505,45 @@ internal class DataStoreManagerImpl(
         }
     }
 
+    override val eightDEnabled: Flow<String> =
+        settingsDataStore.data.map { preferences ->
+            preferences[EIGHT_D_ENABLED] ?: FALSE
+        }
+
+    override suspend fun setEightDEnabled(enabled: Boolean) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[EIGHT_D_ENABLED] = if (enabled) TRUE else FALSE
+            }
+        }
+    }
+
+    override val eightDDirection: Flow<String> =
+        settingsDataStore.data.map { preferences ->
+            EightDDirection.fromStored(preferences[EIGHT_D_DIRECTION].orEmpty()).name
+        }
+
+    override suspend fun setEightDDirection(direction: EightDDirection) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[EIGHT_D_DIRECTION] = direction.name
+            }
+        }
+    }
+
+    override val eightDPeriodSeconds: Flow<Float> =
+        settingsDataStore.data.map { preferences ->
+            preferences[EIGHT_D_PERIOD_SECONDS]?.toFloatOrNull() ?: EightDEffect.DEFAULT_PERIOD_SECONDS
+        }
+
+    override suspend fun setEightDPeriodSeconds(seconds: Float) {
+        withContext(Dispatchers.IO) {
+            settingsDataStore.edit { settings ->
+                settings[EIGHT_D_PERIOD_SECONDS] = EightDEffect.normalizePeriod(seconds).toString()
+            }
+        }
+    }
+
     override val lyricsOffsetMs: Flow<Int> =
         settingsDataStore.data.map { preferences ->
             preferences[LYRICS_OFFSET] ?: 0
@@ -1538,11 +1650,16 @@ internal class DataStoreManagerImpl(
 
         val LOCAL_PLAYLIST_FILTER = stringPreferencesKey("local_playlist_filter")
         val YOUTUBE_SUBTITLE_LANGUAGE = stringPreferencesKey("youtube_subtitle_language")
+        val PREFERRED_AUDIO_LANGUAGE = stringPreferencesKey("preferred_audio_language")
 
         val AMBIENCE_MODE = stringPreferencesKey("ambience_mode")
 
 
         val BACKUP_DOWNLOADED = stringPreferencesKey("backup_downloaded")
+
+        val SMART_DOWNLOADS_ENABLED = stringPreferencesKey("smart_downloads_enabled")
+        val SMART_DOWNLOADS_COUNT = intPreferencesKey("smart_downloads_count")
+        val SMART_DOWNLOADS_LAST_RUN = longPreferencesKey("smart_downloads_last_run")
 
         val LIQUID_GLASS = stringPreferencesKey("liquid_glass")
         val PAGE_TRANSITIONS = stringPreferencesKey("page_transitions")
@@ -1563,6 +1680,9 @@ internal class DataStoreManagerImpl(
         val REVERB_ENABLED = stringPreferencesKey("reverb_enabled")
         val REVERB_PRESET = stringPreferencesKey("reverb_preset")
         val REVERB_MIX = stringPreferencesKey("reverb_mix")
+        val EIGHT_D_ENABLED = stringPreferencesKey("eight_d_enabled")
+        val EIGHT_D_DIRECTION = stringPreferencesKey("eight_d_direction")
+        val EIGHT_D_PERIOD_SECONDS = stringPreferencesKey("eight_d_period_seconds")
         val LYRICS_OFFSET = intPreferencesKey("lyrics_offset")
         val ROMANIZATION_LANGUAGES = stringPreferencesKey("romanization_languages")
         val USE_AI_TRANSLATION = stringPreferencesKey("use_ai_translation")

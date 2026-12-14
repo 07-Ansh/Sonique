@@ -10,7 +10,6 @@ import com.sonique.listentogether.ListenTogetherClient
 import com.sonique.listentogether.ListenTogetherSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
@@ -20,7 +19,7 @@ val listenTogetherModule =
             ListenTogetherClient(
                 clientVersion = "Sonique",
                 serverUrl = {
-                    runBlocking { get<DataStoreManager>().getString(ListenTogetherPrefs.SERVER_URL).first().orEmpty() }
+                    get<DataStoreManager>().getString(ListenTogetherPrefs.SERVER_URL).first().orEmpty()
                 },
             )
         }

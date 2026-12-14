@@ -20,6 +20,6 @@ actual fun preloadImage(url: String) {
                 .build()
         SingletonImageLoader.get(context).enqueue(request)
     } catch (e: Exception) {
-        Logger.e("ImagePreloader", "Failed to preload $url: ${e.message}")
+        Logger.e("ImagePreloader", "Failed to preload $url: ${e::class.simpleName}")
     }
 }

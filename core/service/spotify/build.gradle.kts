@@ -12,11 +12,13 @@ kotlin {
         namespace = "com.sonique.spotify"
         compileSdk = 36
         minSdk = 26
+        withHostTestBuilder {}.configure {}
     }
 
     sourceSets {
         commonMain {
             dependencies {
+                implementation(projects.common)
                 implementation(libs.kotlin.stdlib)
                 // Add KMP dependencies here
                 implementation(projects.ktorExt)

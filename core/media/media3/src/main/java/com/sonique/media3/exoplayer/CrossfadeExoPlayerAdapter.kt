@@ -973,7 +973,11 @@ internal class CrossfadeExoPlayerAdapter(
         }
 
     override val duration: Long
-        get() = currentPlayer?.duration ?: cachedDuration
+        get() {
+            // Report the incoming track's duration during a crossfade so position, lyrics, and UI update cleanly.
+            val timelinePlayer = if (isCrossfading) secondaryPlayer ?: currentPlayer else currentPlayer
+            return timelinePlayer?.duration ?: cachedDuration
+        }
 
     override val bufferedPosition: Long
         get() = cachedBufferedPosition

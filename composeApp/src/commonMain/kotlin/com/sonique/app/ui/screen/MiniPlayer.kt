@@ -655,7 +655,7 @@ fun MiniPlayer(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = formatDuration((timelineState.total * (sliderValue / 100f)).roundToLong()),
+                                text = formatDuration((timelineState.total.coerceAtLeast(0L) * (sliderValue / 100f)).roundToLong()),
                                 style = typo().bodyMedium,
                                 textAlign = TextAlign.Left,
                                 maxLines = 1,
@@ -785,7 +785,7 @@ fun MiniPlayer(
                                 }
                             }
                             Text(
-                                text = formatDuration(timelineState.total),
+                                text = if (timelineState.total > 0L) formatDuration(timelineState.total) else "",
                                 style = typo().bodyMedium,
                                 textAlign = TextAlign.Right,
                                 maxLines = 1,
